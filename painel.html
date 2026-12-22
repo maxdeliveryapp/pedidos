@@ -337,8 +337,13 @@ window.CATALOGO_CONFIG = {
     var caminho = "/" + colecao + (id ? "?documentId=" + encodeURIComponent(id) : "");
     return fs("POST", caminho, { fields: encodeFields(fields) }).then(function (r) { return parseDoc(r).id; });
   }
-  function updateDoc(colecao, id, fields) {
-    var mask = Object.keys(fields).map(function (k) {
+  function updateDoc(colecao, id, fields, apagarCampos) {
+    var chaves = Object.keys(fields);
+    (apagarCampos || []).forEach(function (k) {
+      // Campo no updateMask mas fora do corpo = Firestore apaga o campo.
+      if (chaves.indexOf(k) < 0) chaves.push(k);
+    });
+    var mask = chaves.map(function (k) {
       return "updateMask.fieldPaths=" + encodeURIComponent(k);
     }).join("&");
     return fs("PATCH", "/" + colecao + "/" + encodeURIComponent(id) + "?" + mask,
@@ -389,23 +394,38 @@ window.CATALOGO_CONFIG = {
   }
 
   /* ---------------- plano ---------------- */
+  // Plano liberado sem vencimento (v1.14): gravado como ativo com
+  // vencimento 0 e sem vencimento no espelho público — estado que as
+  // regras v1.7 e o catálogo já aceitam como liberado, sem rules novas.
+  // Só o administrador altera (as regras congelam o plano para o dono).
   function planoEstado(p) {
     p = p || perfil || {};
     var status = texto(p.planoStatus);
     if (!status) return "sem_plano";
     if (status === "suspenso") return "suspenso";
-    if (status === "trial" || status === "ativo") {
-      var venc = num(p.planoVencimentoMillis) || (status === "trial" ? num(p.trialFimMillis) : 0);
-      if (venc && venc <= Date.now()) return "vencido";
-      return status;
+    if (status === "trial") {
+      var vencT = num(p.planoVencimentoMillis) || num(p.trialFimMillis);
+      if (vencT && vencT <= Date.now()) return "vencido";
+      return "trial";
+    }
+    if (status === "ativo") {
+      var venc = num(p.planoVencimentoMillis);
+      if (!venc) return "liberado";
+      if (venc <= Date.now()) return "vencido";
+      return "ativo";
     }
     return "suspenso";
   }
+  function planoLiberadoLigado(p) {
+    var e = planoEstado(p);
+    return e === "liberado" || e === "sem_plano";
+  }
   function podeOperar() {
-    return ["sem_plano", "trial", "ativo"].indexOf(planoEstado()) >= 0;
+    return ["sem_plano", "liberado", "trial", "ativo"].indexOf(planoEstado()) >= 0;
   }
   function planoLabel(p) {
-    return { sem_plano: "Sem plano (liberada)", trial: "Em teste grátis", ativo: "Ativa",
+    return { sem_plano: "Liberado sem vencimento (sem plano)",
+      liberado: "Liberado sem vencimento", trial: "Em teste grátis", ativo: "Ativa",
       vencido: "Vencida", suspenso: "Suspensa" }[planoEstado(p)] || "";
   }
   function bloquearSePlano() {
@@ -1297,13 +1317,16 @@ window.CATALOGO_CONFIG = {
     var p = perfil || {};
     var foto = { valor: texto(p.fotoPerfil) };
     var aparencia = { tema: texto(p.temaCatalogo), estilo: texto(p.estiloCatalogo), cor: texto(p.corCatalogo) };
-    var estado = planoEstado(), venc = num(p.planoVencimentoMillis) || num(p.trialFimMillis);
+    var estado = planoEstado();
+    var venc = planoLiberadoLigado() ? 0 : (num(p.planoVencimentoMillis) || num(p.trialFimMillis));
     var ativos = planosVenda.filter(function (x) { return x.ativo !== false; });
     $("main").innerHTML = titulo("Conta", "Dados da loja, catálogo digital e plano.") +
       '<section class="card"><h3>Plano da loja</h3>' +
       "<p><strong>" + esc(planoLabel()) + "</strong>" +
-      (texto(p.planoNome) ? " — " + esc(p.planoNome) : "") +
-      (num(p.planoPreco) ? " — " + brl(num(p.planoPreco)) : "") +
+      (planoLiberadoLigado()
+        ? "<br>Sem data de vencimento — não precisa renovar."
+        : (texto(p.planoNome) ? " — " + esc(p.planoNome) : "") +
+          (num(p.planoPreco) ? " — " + brl(num(p.planoPreco)) : "")) +
       (venc ? "<br>" + (estado === "trial" ? "Teste até " : "Vencimento: ") + esc(dataLabel(venc)) : "") + "</p>" +
       (ativos.length
         ? '<div class="grid">' + ativos.map(function (plano) {
@@ -1413,11 +1436,11 @@ window.CATALOGO_CONFIG = {
     return checarSlug.then(function () {
       return updateDoc("estabelecimentos", session.uid, dados);
     }).then(function () {
+      // Sem campos de plano: salvar o perfil não mexe no plano espelhado
+      // (quem sincroniza é o Admin). Reescrever vencimento 0 aqui
+      // bloquearia loja liberada/sem plano no catálogo.
       var espelho = Object.assign({}, dados, {
         ownerUid: session.uid,
-        planoStatus: texto(anterior.planoStatus),
-        planoVencimentoMillis: num(anterior.planoVencimentoMillis),
-        trialFimMillis: num(anterior.trialFimMillis),
         updatedAtMillis: Date.now()
       });
       return updateDoc("catalogos", session.uid, espelho);
@@ -1492,26 +1515,39 @@ window.CATALOGO_CONFIG = {
     }
     var estados = adminLojas.map(function (l) { return planoEstado(l); });
     var receita = adminLojas.reduce(function (s, l) {
+      // Liberado sem vencimento não conta na receita mensal.
       return s + (planoEstado(l) === "ativo" ? num(l.planoPreco) : 0);
     }, 0);
+    var liberadas = estados.filter(function (e) {
+      return e === "liberado" || e === "sem_plano";
+    }).length;
     $("main").innerHTML = titulo("Admin", "Lojas, planos para vender, suporte e pagamentos.") +
       '<section class="card"><p><strong>' + adminLojas.length + " lojas</strong> • " +
       estados.filter(function (e) { return e === "trial"; }).length + " em teste • " +
       estados.filter(function (e) { return e === "ativo"; }).length + " ativas • " +
       estados.filter(function (e) { return e === "vencido" || e === "suspenso"; }).length +
-      " vencidas/suspensas<br>Receita mensal estimada: <strong>" + brl(receita) + "</strong></p>" +
+      " vencidas/suspensas" +
+      (liberadas ? " • " + liberadas + " liberadas sem vencimento" : "") +
+      "<br>Receita mensal estimada: <strong>" + brl(receita) + "</strong></p>" +
       '<div class="row"><button class="btn" id="admin-recarregar">Recarregar lojas</button>' +
       '<button class="btn btn-primario" id="admin-planos">Planos para vender</button>' +
       '<button class="btn" id="admin-sistema">Suporte e pagamentos</button></div></section>' +
       '<div class="grid">' + adminLojas.map(function (l) {
-        var venc = num(l.planoVencimentoMillis) || num(l.trialFimMillis);
+        var liberado = planoLiberadoLigado(l);
+        var venc = liberado ? 0 : (num(l.planoVencimentoMillis) || num(l.trialFimMillis));
         return '<article class="card"><strong>' + esc(l.nome || "Loja") + "</strong>" +
           '<p class="muted small">' + esc(l.telefone || "") + "</p>" +
           "<p><strong>" + esc(planoLabel(l)) + "</strong>" +
-          (texto(l.planoNome) ? " — " + esc(l.planoNome) : "") +
-          (num(l.planoPreco) ? " — " + brl(num(l.planoPreco)) : "") +
-          (venc ? "<br>Vencimento: " + esc(dataLabel(venc)) : "") + "</p>" +
+          (liberado ? "<br>Sem vencimento e sem cobrança mensal."
+            : (texto(l.planoNome) ? " — " + esc(l.planoNome) : "") +
+              (num(l.planoPreco) ? " — " + brl(num(l.planoPreco)) : "") +
+              (venc ? "<br>Vencimento: " + esc(dataLabel(venc)) : "")) + "</p>" +
           (l.slug ? '<p class="link-box small">' + esc(linkCatalogo(l.slug)) + "</p>" : "") +
+          '<label class="check"><input type="checkbox" data-liberado="' + esc(l.id) + '"' +
+          (liberado ? " checked" : "") + "> Plano liberado (sem vencimento)</label>" +
+          '<p class="muted small">' + (liberado
+            ? "Ligado: a loja usa o sistema sem data de vencimento. Desligar deixa a loja vencida na hora, até renovar."
+            : "Desligado: ligue para liberar a loja sem vencimento, independente do plano atual.") + "</p>" +
           '<div class="row">' +
           '<button class="btn btn-verde" data-admin="renovar" data-loja="' + esc(l.id) + '">Ativar / renovar +30 dias</button>' +
           '<button class="btn" data-admin="trial" data-loja="' + esc(l.id) + '">Dar 7 dias de teste</button></div>' +
@@ -1526,6 +1562,16 @@ window.CATALOGO_CONFIG = {
     $("admin-recarregar").onclick = function () { adminLojas = null; renderAdmin(); };
     $("admin-planos").onclick = renderAdminPlanos;
     $("admin-sistema").onclick = renderAdminSistema;
+    document.querySelectorAll("[data-liberado]").forEach(function (chk) {
+      chk.onchange = function () {
+        var loja = adminLojas.find(function (l) {
+          return l.id === chk.getAttribute("data-liberado");
+        });
+        var ligar = chk.checked;
+        chk.checked = planoLiberadoLigado(loja); // só muda após confirmar
+        adminAlternarLiberado(loja, ligar);
+      };
+    });
     document.querySelectorAll("[data-admin]").forEach(function (b) {
       b.onclick = function () {
         var loja = adminLojas.find(function (l) { return l.id === b.getAttribute("data-loja"); });
@@ -1535,6 +1581,14 @@ window.CATALOGO_CONFIG = {
   }
   function salvarPlanoLoja(loja, fields) {
     return updateDoc("estabelecimentos", loja.id, fields).then(function () {
+      var liberado = fields.planoStatus === "ativo" && !num(fields.planoVencimentoMillis);
+      if (liberado) {
+        // Espelho só com o status; vencimento/teste apagados é o que
+        // libera o catálogo sem data nas regras v1.7.
+        return updateDoc("catalogos", loja.id,
+          { planoStatus: "ativo", updatedAtMillis: Date.now() },
+          ["planoVencimentoMillis", "trialFimMillis"]).catch(function () {});
+      }
       return updateDoc("catalogos", loja.id, {
         planoStatus: fields.planoStatus,
         planoVencimentoMillis: fields.planoVencimentoMillis,
@@ -1545,6 +1599,34 @@ window.CATALOGO_CONFIG = {
       toast("Plano de " + (loja.nome || "loja") + " atualizado.");
       renderAdmin();
     }).catch(function (e) { alert(erroAmigavel(e)); });
+  }
+  function adminAlternarLiberado(loja, ligar) {
+    var now = Date.now();
+    if (ligar) {
+      if (!confirm("Liberar " + (loja.nome || "esta loja") + " sem vencimento?\n\n" +
+          "A loja fica liberada para sempre, sem data de vencimento: o catálogo " +
+          "aceita pedidos e não há cobrança mensal (não entra na receita estimada). " +
+          "O plano atual (nome e preço) fica guardado como referência, mas o " +
+          "vencimento atual é apagado.")) return;
+      return salvarPlanoLoja(loja, {
+        planoStatus: "ativo",
+        planoNome: (!texto(loja.planoNome) || texto(loja.planoNome) === "Teste grátis")
+          ? "Liberado" : loja.planoNome,
+        planoPreco: num(loja.planoPreco),
+        planoInicioMillis: num(loja.planoInicioMillis) || now,
+        planoVencimentoMillis: 0, trialFimMillis: 0
+      });
+    }
+    if (!confirm("Desligar o plano liberado de " + (loja.nome || "esta loja") + "?\n\n" +
+        "A loja fica VENCIDA na hora: o catálogo para de aceitar pedidos até você " +
+        "renovar/reativar aqui no Admin ou a loja pagar a renovação com Pix. " +
+        "O vencimento de antes de liberar não volta.")) return;
+    return salvarPlanoLoja(loja, {
+      planoStatus: "ativo", planoNome: texto(loja.planoNome),
+      planoPreco: num(loja.planoPreco),
+      planoInicioMillis: num(loja.planoInicioMillis),
+      planoVencimentoMillis: now, trialFimMillis: 0
+    });
   }
   function adminAcao(acao, loja) {
     var now = Date.now(), venc = num(loja.planoVencimentoMillis);
@@ -1583,8 +1665,8 @@ window.CATALOGO_CONFIG = {
       });
     }
     if (acao === "trial") {
-      if (planoEstado(loja) === "ativo" &&
-          !confirm("Esta loja tem plano ativo/pago. Trocar por 7 dias de teste grátis?")) return;
+      if ((planoEstado(loja) === "ativo" || planoLiberadoLigado(loja)) &&
+          !confirm("Esta loja está ativa/liberada. Trocar por 7 dias de teste grátis?")) return;
       return salvarPlanoLoja(loja, {
         planoStatus: "trial", planoNome: "Teste grátis", planoPreco: 0,
         planoInicioMillis: now, planoVencimentoMillis: now + 7 * DIA, trialFimMillis: now + 7 * DIA
