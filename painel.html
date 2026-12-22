@@ -62,6 +62,8 @@ input,select,textarea{font:inherit}
 .btn-vermelho{background:var(--red);color:#fff}
 .btn:disabled{opacity:.45;cursor:not-allowed}
 .btn-bloco{width:100%}
+.btn-loja{width:100%;font-size:1.2rem;padding:1.05rem 1.1rem;margin-bottom:1rem;text-align:left}
+.btn-loja small{display:block;font-size:.92rem;font-weight:600;opacity:.88;margin-top:.25rem}
 .campo{margin-bottom:.9rem}
 .campo label{display:block;font-weight:700;color:var(--muted);margin-bottom:.35rem;font-size:.92rem}
 .campo input,.campo select,.campo textarea{width:100%;background:var(--card);color:var(--text);border:1px solid #2b3a4a;border-radius:12px;padding:.8rem .9rem;min-height:50px}
@@ -434,6 +436,100 @@ window.CATALOGO_CONFIG = {
     return true;
   }
 
+  /* ---------------- abrir/fechar loja e catálogo (botão único) ---------------- */
+  // Um botão só alterna "aberto" e "catalogoAtivo" juntos (v1.15), igual
+  // ao app. Estado mostrado: aberta só se os dois estiverem ligados; se
+  // estavam diferentes, mostra fechada e ao abrir deixa os dois iguais.
+  // Plano vencido/suspenso continua bloqueando independente do botão.
+  function lojaAberta() {
+    var p = perfil || {};
+    return p.aberto !== false && !!p.catalogoAtivo;
+  }
+  function botaoLojaAbertaHtml() {
+    var p = perfil || {};
+    var aberta = lojaAberta();
+    var divergente = (p.aberto !== false) !== !!p.catalogoAtivo;
+    var detalhe;
+    if (aberta && !podeOperar()) {
+      detalhe = "Plano " + planoLabel().toLowerCase() +
+        ": o catálogo continua pausado até renovar. Clique para fechar a loja.";
+    } else if (aberta) {
+      detalhe = "Loja e catálogo recebendo pedidos. Clique para fechar os dois.";
+    } else if (divergente) {
+      detalhe = "Loja e catálogo estavam diferentes e o catálogo não está " +
+        "recebendo pedidos. Clique para abrir os dois.";
+    } else {
+      detalhe = "Loja e catálogo pausados, sem receber pedidos. Clique para abrir os dois.";
+    }
+    return '<button class="btn btn-loja ' + (aberta ? "btn-verde" : "btn-vermelho") +
+      '" id="btn-loja-aberta">' + (aberta ? "● LOJA ABERTA" : "○ LOJA FECHADA") +
+      "<small>" + esc(detalhe) + "</small></button>";
+  }
+  function ligarBotaoLojaAberta() {
+    var b = $("btn-loja-aberta");
+    if (!b) return;
+    b.onclick = function () {
+      if (lojaAberta()) {
+        if (!confirm("Fechar a loja e o catálogo?\n\nO catálogo para de receber " +
+            "pedidos novos na hora. Os pedidos já feitos continuam aqui para você concluir.")) return;
+        alternarLojaAberta(false, b);
+      } else {
+        alternarLojaAberta(true, b);
+      }
+    };
+  }
+  function alternarLojaAberta(abrir, botao) {
+    if (abrir && !texto(perfil && perfil.slug)) {
+      alert("Falta o endereço do catálogo: defina o endereço do catálogo " +
+        "na aba Conta (ex.: minha-loja) e salve para abrir a loja.");
+      return;
+    }
+    if (botao) { botao.disabled = true; botao.textContent = abrir ? "Abrindo a loja..." : "Fechando a loja..."; }
+    var campos = { aberto: abrir, catalogoAtivo: abrir, updatedAtMillis: Date.now() };
+    // Grava só os dois campos no documento privado e no espelho público
+    // (PATCH parcial: não mexe em nome, aparência nem plano).
+    updateDoc("estabelecimentos", session.uid, campos).then(function () {
+      return getDoc("catalogos", session.uid);
+    }).then(function (espelhoExistente) {
+      if (espelhoExistente) {
+        return updateDoc("catalogos", session.uid, campos).then(function () { return "ok"; });
+      }
+      // Espelho ainda não existe: mesma regra do app — só cria para loja
+      // sem plano ou em teste; ativa/suspensa/vencida sem espelho aguarda
+      // sincronização do administrador (criar sem plano liberaria o catálogo).
+      var estado = planoEstado();
+      if (estado === "sem_plano" || estado === "trial") {
+        var p = perfil || {};
+        var espelho = {
+          nome: texto(p.nome), descricao: texto(p.descricao), endereco: texto(p.endereco),
+          telefone: texto(p.telefone), slug: texto(p.slug), aberto: abrir,
+          pixChave: texto(p.pixChave), catalogoAtivo: abrir,
+          fotoPerfil: texto(p.fotoPerfil), temaCatalogo: texto(p.temaCatalogo),
+          estiloCatalogo: texto(p.estiloCatalogo), corCatalogo: texto(p.corCatalogo),
+          ownerUid: session.uid, updatedAtMillis: Date.now()
+        };
+        if (texto(p.planoStatus)) espelho.planoStatus = texto(p.planoStatus);
+        if (num(p.planoVencimentoMillis)) espelho.planoVencimentoMillis = num(p.planoVencimentoMillis);
+        if (num(p.trialFimMillis)) espelho.trialFimMillis = num(p.trialFimMillis);
+        return updateDoc("catalogos", session.uid, espelho).then(function () { return "ok"; });
+      }
+      return "sem-espelho";
+    }).then(function (resultado) {
+      perfil = perfil || {};
+      perfil.aberto = abrir;
+      perfil.catalogoAtivo = abrir;
+      toast(resultado === "sem-espelho"
+        ? "Loja " + (abrir ? "aberta" : "fechada") +
+          ", mas o catálogo ainda aguarda sincronização do administrador."
+        : abrir ? "Loja aberta! Catálogo recebendo pedidos."
+                : "Loja fechada. Catálogo pausado.");
+      render();
+    }).catch(function (e) {
+      alert(erroAmigavel(e));
+      render();
+    });
+  }
+
   // WhatsApp da loja (campo "telefone" do perfil, espelhado no catálogo
   // público): após o pedido, o catálogo direciona o cliente para esse
   // número. Vazio = sem redirecionamento. Retorna o número formatado,
@@ -729,6 +825,7 @@ window.CATALOGO_CONFIG = {
       return true;
     });
     $("main").innerHTML = titulo("Pedidos", "Pedidos do catálogo e comandas manuais, atualizando sozinho.") +
+      botaoLojaAbertaHtml() +
       (podeOperar() ? "" : '<div class="aviso">Plano ' + esc(planoLabel().toLowerCase()) +
         ": você pode ver os pedidos, mas aceitar/enviar está pausado até renovar na aba Conta.</div>") +
       '<div class="row" style="margin-bottom:1rem"><button class="btn btn-primario fix" id="nova-comanda">+ Nova comanda manual</button>' +
@@ -753,6 +850,7 @@ window.CATALOGO_CONFIG = {
           '<button class="btn btn-bloco" data-abrir="' + esc(c.id) + '">Abrir pedido</button></article>';
       }).join("") + "</div>"
       : '<div class="card"><p class="muted">Nenhum pedido nesta lista.</p></div>');
+    ligarBotaoLojaAberta();
     document.querySelectorAll("[data-filtro]").forEach(function (b) {
       b.onclick = function () { filtroPedidos = b.getAttribute("data-filtro"); render(); };
     });
@@ -1351,8 +1449,10 @@ window.CATALOGO_CONFIG = {
         '<a class="btn fix" style="text-decoration:none;text-align:center" target="_blank" rel="noopener" href="' +
         esc(linkCatalogo(p.slug)) + '">Abrir catálogo</a></div>' : "") +
       campo("Chave Pix (para o cliente pagar o pedido)", '<input id="c-pix" value="' + esc(p.pixChave || "") + '">') +
-      '<label class="check"><input type="checkbox" id="c-ativo"' + (p.catalogoAtivo ? " checked" : "") + "> Catálogo ativo</label>" +
-      '<label class="check"><input type="checkbox" id="c-aberto"' + (p.aberto !== false ? " checked" : "") + "> Loja aberta para pedidos</label>" +
+      '<label class="check"><input type="checkbox" id="c-loja-aberta"' + (lojaAberta() ? " checked" : "") +
+      "> Loja aberta e catálogo ativo</label>" +
+      '<p class="muted small">Um botão só abre e fecha a loja e o catálogo juntos. ' +
+      "Aqui vale ao salvar as configurações; no topo da aba Pedidos, o botão abre e fecha na hora.</p>" +
       "</div></div>" +
       "<h3 style=\"margin-top:1.4rem\">Aparência do catálogo</h3>" +
       '<p class="muted">Deixe o catálogo com a cara da sua loja. Vale ao salvar.</p>' +
@@ -1419,10 +1519,13 @@ window.CATALOGO_CONFIG = {
     if (whatsappLoja === null) {
       return Promise.reject(new Error("WhatsApp da loja inválido: informe DDD + número (ex.: (11) 99999-0000) ou deixe vazio para não redirecionar o cliente."));
     }
+    if ($("c-loja-aberta").checked && !slug) {
+      return Promise.reject(new Error("Falta o endereço do catálogo: para abrir a loja e ativar o catálogo, defina o endereço (ex.: minha-loja) para gerar o link dos clientes."));
+    }
     var dados = {
       nome: nome, descricao: texto($("c-descricao").value), endereco: texto($("c-endereco").value),
-      telefone: whatsappLoja, slug: slug, aberto: $("c-aberto").checked,
-      pixChave: texto($("c-pix").value), catalogoAtivo: $("c-ativo").checked,
+      telefone: whatsappLoja, slug: slug, aberto: $("c-loja-aberta").checked,
+      pixChave: texto($("c-pix").value), catalogoAtivo: $("c-loja-aberta").checked,
       fotoPerfil: fotoPerfil, temaCatalogo: aparencia.tema,
       estiloCatalogo: aparencia.estilo, corCatalogo: aparencia.cor
     };
