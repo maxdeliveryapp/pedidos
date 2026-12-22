@@ -388,7 +388,6 @@ textarea:focus-visible, a:focus-visible {
 }
 .btn-whatsapp:hover { background: #0f7a3f; }
 .whatsapp-box .muted { margin: .55rem 0; }
-.whatsapp-box .btn-secundario { width: 100%; }
 
 .rodape {
   text-align: center; color: var(--muted);
@@ -657,9 +656,6 @@ body[data-tema="escuro"] .produto-preco-promo { color: #fb923c; }
             Enviar pedido no WhatsApp da loja
           </button>
           <p class="muted" id="conf-whatsapp-aviso"></p>
-          <button type="button" id="btn-whatsapp-cancelar" class="btn-secundario" hidden>
-            Ficar aqui e acompanhar o pedido
-          </button>
         </div>
 
         <div class="acompanhamento" aria-live="polite">
@@ -865,7 +861,6 @@ window.CATALOGO_CONFIG = {
   var enviando = false;
   var pedidoAtual = null;   // {id, total, formaPagamento, trocoPara, enderecoResumo, itensLinhas}
   var pollTimer = null;
-  var whatsappTimer = null;
   var whatsappUrl = "";
   var whatsappMensagem = "";
   var demoTimer = null;
@@ -1781,14 +1776,25 @@ window.CATALOGO_CONFIG = {
   }
 
   /* ---------------- confirmação / acompanhamento ---------------- */
-  function codigoCurto(id) {
-    var limpo = String(id || "").replace(/[^a-zA-Z0-9-]/g, "");
-    return "#" + (limpo.length > 6 ? limpo.slice(-6) : limpo).toUpperCase();
+  // Código do pedido mostrado ao cliente: SÓ NÚMEROS (6 dígitos),
+  // derivado de forma estável do ID do documento (hash FNV-1a) — o
+  // mesmo pedido sempre mostra o mesmo código, sem campo novo no
+  // banco. Mesmo algoritmo no app e no painel (PedidoCodigoLogic),
+  // então confirmação, WhatsApp e busca da loja batem. Não substitui
+  // o código de retirada de 4 dígitos do balcão.
+  function codigoPedidoNumerico(id) {
+    var textoId = String(id || "");
+    var h = 2166136261;
+    for (var i = 0; i < textoId.length; i++) {
+      h ^= textoId.charCodeAt(i);
+      h = Math.imul(h, 16777619) >>> 0;
+    }
+    return String(100000 + (h % 900000));
   }
 
   // WhatsApp da loja: o campo "telefone" do perfil público é o número
   // cadastrado na Conta do app/painel. Normaliza para wa.me com DDI 55;
-  // número vazio/inválido = sem redirecionamento, pedido conclui normal.
+  // número vazio/inválido = sem botão, pedido conclui normal.
   function normalizarWhatsappLoja(bruto) {
     var d = String(bruto == null ? "" : bruto).replace(/\D/g, "");
     if (d.indexOf("00") === 0) d = d.slice(2);
@@ -1809,7 +1815,7 @@ window.CATALOGO_CONFIG = {
     var linhas = [
       "Olá! Meu nome é " + dados.clienteNome + ". Fiz meu pedido no catálogo.",
       "",
-      "Pedido " + codigoCurto(pedidoId),
+      "Pedido " + codigoPedidoNumerico(pedidoId),
       "",
       "Itens:",
       dados.itens,
@@ -1838,27 +1844,11 @@ window.CATALOGO_CONFIG = {
     return linhas.join("\n");
   }
 
-  function cancelarWhatsappAutomatico() {
-    if (whatsappTimer) { clearInterval(whatsappTimer); whatsappTimer = null; }
-    var aviso = $("conf-whatsapp-aviso");
-    var cancelar = $("btn-whatsapp-cancelar");
-    if (aviso && whatsappUrl) {
-      aviso.textContent = DEMO
-        ? "Demonstração: toque no botão para ver a mensagem pronta (nenhum número real é aberto)."
-        : "Toque no botão quando quiser enviar. Esta página continua acompanhando seu pedido.";
-    }
-    if (cancelar) cancelar.hidden = true;
-  }
-
-  // Mostra o botão grande e, fora da demonstração, redireciona sozinho
-  // depois de alguns segundos — tempo de ver a confirmação e, na
-  // retirada, o código. Dá para cancelar e ficar no acompanhamento;
-  // o botão continua disponível. Abertura automática em nova aba é
-  // bloqueada pelos navegadores, por isso a automática usa a mesma aba
-  // (voltar no navegador retorna ao acompanhamento) e o botão manual
-  // abre em nova aba/app preservando esta página.
+  // Mostra o botão grande do WhatsApp da loja. O WhatsApp SÓ abre
+  // quando o cliente clica no botão (pedido do Maxx em 2026-12-22:
+  // nada de abrir sozinho após concluir o pedido). O clique abre em
+  // nova aba/app, preservando esta página de acompanhamento.
   function prepararWhatsappLoja() {
-    cancelarWhatsappAutomatico();
     whatsappUrl = "";
     whatsappMensagem = "";
     var box = $("conf-whatsapp");
@@ -1871,35 +1861,12 @@ window.CATALOGO_CONFIG = {
     whatsappUrl = "https://wa.me/" + numero + "?text=" +
       encodeURIComponent(whatsappMensagem);
     box.hidden = false;
-    if (DEMO) {
-      $("conf-whatsapp-aviso").textContent =
-        "Demonstração: toque no botão para ver a mensagem pronta (nenhum número real é aberto).";
-      $("btn-whatsapp-cancelar").hidden = true;
-      return;
-    }
-    var segundos = 6;
-    var aviso = $("conf-whatsapp-aviso");
-    var cancelar = $("btn-whatsapp-cancelar");
-    cancelar.hidden = false;
-    function atualizarAviso() {
-      aviso.textContent = "Abrindo o WhatsApp da loja em " + segundos +
-        (segundos === 1 ? " segundo" : " segundos") +
-        "… Se preferir, fique aqui acompanhando o pedido.";
-    }
-    atualizarAviso();
-    whatsappTimer = setInterval(function () {
-      segundos--;
-      if (segundos <= 0) {
-        cancelarWhatsappAutomatico();
-        window.location.href = whatsappUrl;
-        return;
-      }
-      atualizarAviso();
-    }, 1000);
+    $("conf-whatsapp-aviso").textContent = DEMO
+      ? "Demonstração: toque no botão para ver a mensagem pronta (nenhum número real é aberto)."
+      : "Toque no botão quando quiser enviar. Esta página continua acompanhando seu pedido.";
   }
 
   function pararAcompanhamento() {
-    cancelarWhatsappAutomatico();
     if (pollTimer) { clearInterval(pollTimer); pollTimer = null; }
     if (demoTimer) { clearInterval(demoTimer); demoTimer = null; }
   }
@@ -1928,7 +1895,6 @@ window.CATALOGO_CONFIG = {
     } else if (DEMO) detalhe = "Demonstração: o status avança sozinho a cada alguns segundos.";
     else detalhe = "Esta página atualiza o status automaticamente.";
     $("conf-status-detalhe").textContent = detalhe;
-    if (status === "cancelada" || status === "cancelado") cancelarWhatsappAutomatico();
 
     var passos = $("conf-passos");
     passos.innerHTML = "";
@@ -1945,7 +1911,7 @@ window.CATALOGO_CONFIG = {
 
   function mostrarConfirmacao() {
     pararAcompanhamento();
-    $("conf-codigo").textContent = codigoCurto(pedidoAtual.id);
+    $("conf-codigo").textContent = codigoPedidoNumerico(pedidoAtual.id);
     var retirada = pedidoAtual.tipoEntrega === "retirada";
     $("conf-retirada").hidden = !retirada;
     if (retirada) $("conf-codigo-retirada").textContent = pedidoAtual.codigoRetirada || "—";
@@ -2083,7 +2049,6 @@ window.CATALOGO_CONFIG = {
     $("btn-copiar-pix").addEventListener("click", copiarPix);
     $("btn-whatsapp-loja").addEventListener("click", function () {
       if (!whatsappUrl) return;
-      cancelarWhatsappAutomatico();
       if (DEMO) {
         window.alert("Demonstração — mensagem que seria enviada ao WhatsApp da loja:\n\n" +
           whatsappMensagem);
@@ -2092,7 +2057,6 @@ window.CATALOGO_CONFIG = {
       var aberta = window.open(whatsappUrl, "_blank", "noopener");
       if (!aberta) window.location.href = whatsappUrl;
     });
-    $("btn-whatsapp-cancelar").addEventListener("click", cancelarWhatsappAutomatico);
     $("btn-demo-avancar").addEventListener("click", avancarDemo);
     $("btn-novo-pedido").addEventListener("click", function () {
       pararAcompanhamento();

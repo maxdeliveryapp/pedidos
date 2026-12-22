@@ -874,6 +874,22 @@ window.CATALOGO_CONFIG = {
     }).join("\n");
   }
 
+  // Código do pedido mostrado ao cliente: SÓ NÚMEROS (6 dígitos),
+  // derivado de forma estável do ID do documento (hash FNV-1a) — o
+  // mesmo pedido sempre mostra o mesmo código, sem campo novo no
+  // banco. Mesmo algoritmo no app e no painel (PedidoCodigoLogic),
+  // então confirmação, WhatsApp e busca da loja batem. Não substitui
+  // o código de retirada de 4 dígitos do balcão.
+  function codigoPedidoNumerico(id) {
+    var textoId = String(id || "");
+    var h = 2166136261;
+    for (var i = 0; i < textoId.length; i++) {
+      h ^= textoId.charCodeAt(i);
+      h = Math.imul(h, 16777619) >>> 0;
+    }
+    return String(100000 + (h % 900000));
+  }
+
   /* ---------------- pedidos ---------------- */
   function renderPedidos() {
     if (detalheId) return renderDetalhePedido();
@@ -881,8 +897,9 @@ window.CATALOGO_CONFIG = {
       ["motoboy", "Com o motoboy"], ["finalizados", "Finalizados"], ["todos", "Todos"]];
     var lista = comandas.filter(function (c) {
       if (buscaPedidos) {
-        var q = buscaPedidos.toLowerCase();
-        return texto(c.codigoRetirada).indexOf(q) >= 0 ||
+        var q = buscaPedidos.toLowerCase().replace(/^#/, "");
+        return codigoPedidoNumerico(c.id).indexOf(q) >= 0 ||
+          texto(c.codigoRetirada).indexOf(q) >= 0 ||
           texto(c.clienteNome).toLowerCase().indexOf(q) >= 0 ||
           texto(c.clienteTelefone).indexOf(q) >= 0;
       }
@@ -895,7 +912,7 @@ window.CATALOGO_CONFIG = {
     $("main").innerHTML = titulo("Pedidos", "Pedidos do catálogo e comandas manuais, atualizando sozinho.") +
       botaoLojaAbertaHtml() + planoAvisoHtml() +
       '<div class="row" style="margin-bottom:1rem"><button class="btn btn-primario fix" id="nova-comanda">+ Nova comanda manual</button>' +
-      '<input id="busca-pedidos" placeholder="Buscar por código de retirada, nome ou telefone" value="' + esc(buscaPedidos) + '" style="flex:1;min-width:220px">' +
+      '<input id="busca-pedidos" placeholder="Buscar por código do pedido/retirada, nome ou telefone" value="' + esc(buscaPedidos) + '" style="flex:1;min-width:220px">' +
       '<button class="btn fix" id="btn-busca-pedidos">Buscar</button>' +
       (buscaPedidos ? '<button class="btn fix" id="limpar-busca-pedidos">Limpar</button>' : "") + "</div>" +
       '<div class="chips">' + filtros.map(function (f) {
@@ -909,7 +926,8 @@ window.CATALOGO_CONFIG = {
           (ehRetirada(c)
             ? '<p><strong style="color:var(--amarelo,#f5c518)">RETIRADA NO LOCAL • Código: ' +
               esc(c.codigoRetirada || "—") + "</strong></p>" : "") +
-          '<p class="muted small">' + esc(horaLabel(num(c.createdAtMillis))) + " • " +
+          '<p class="muted small">Pedido ' + codigoPedidoNumerico(c.id) + " • " +
+          esc(horaLabel(num(c.createdAtMillis))) + " • " +
           esc(c.origem === "catalogo" ? "Catálogo online" : "Manual") +
           (!ehRetirada(c) && c.bairro ? " • " + esc(c.bairro) : "") + "</p>" +
           '<p style="white-space:pre-line">' + esc(itensTexto(c)) + "</p>" +
@@ -985,6 +1003,7 @@ window.CATALOGO_CONFIG = {
     if (c.status === "pronto" && !ehRetirada(c)) acoes += '<button class="btn btn-laranja" data-acao="enviar">Enviar para o motoboy</button>';
     if (!terminal) acoes += '<button class="btn btn-vermelho" data-acao="cancelar">Cancelar pedido</button>';
     $("main").innerHTML = titulo("Pedido de " + (c.clienteNome || "cliente"),
+        "Pedido " + codigoPedidoNumerico(c.id) + " • " +
         statusLabel(c.status, c) + " • " + horaLabel(num(c.createdAtMillis))) +
       (ehRetirada(c)
         ? '<div class="card" style="text-align:center"><p class="muted">RETIRADA NO LOCAL — CÓDIGO DO BALCÃO</p>' +
