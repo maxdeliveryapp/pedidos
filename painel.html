@@ -62,6 +62,7 @@ input,select,textarea{font:inherit}
 .btn-vermelho{background:var(--red);color:#fff}
 .btn:disabled{opacity:.45;cursor:not-allowed}
 .btn-bloco{width:100%}
+.pill-teste{display:inline-block;background:#4A3800;color:var(--yellow,#FFD400);border-radius:999px;padding:.2rem .8rem;font-size:.85rem;font-weight:800;margin:0 0 .8rem .5rem;vertical-align:top}
 .btn-loja{width:auto;display:inline-block;font-size:.95rem;padding:.45rem .95rem;min-height:38px;border-radius:999px;margin-bottom:.8rem}
 .campo{margin-bottom:.9rem}
 .campo label{display:block;font-weight:700;color:var(--muted);margin-bottom:.35rem;font-size:.92rem}
@@ -160,6 +161,7 @@ window.CATALOGO_CONFIG = {
   var SESSION_KEY = "maxdelivery_painel_sessao";
   var ALERTED_KEY = "maxdelivery_painel_alertados";
   var DIA = 86400000;
+  var TRIAL_DIAS = 30; // teste grátis de loja nova (v1.17)
 
   var session = null;      // {uid,email,idToken,refreshToken,expiresAt,nome,codigoPareamento}
   var perfil = null;       // documento estabelecimentos/{uid}
@@ -424,6 +426,48 @@ window.CATALOGO_CONFIG = {
   function podeOperar() {
     return ["sem_plano", "liberado", "trial", "ativo"].indexOf(planoEstado()) >= 0;
   }
+  function planoVencimento(p) {
+    p = p || perfil || {};
+    return num(p.planoVencimentoMillis) || num(p.trialFimMillis);
+  }
+  function planoDiasRestantes(p) {
+    var venc = planoVencimento(p);
+    if (!venc || venc <= Date.now()) return 0;
+    return Math.ceil((venc - Date.now()) / DIA);
+  }
+  // Últimos 7 dias do teste/plano: aviso de renovação no Pix (v1.17).
+  function planoAvisoRenovacaoPix(p) {
+    var estado = planoEstado(p);
+    if (estado !== "trial" && estado !== "ativo") return false;
+    var dias = planoDiasRestantes(p);
+    return dias >= 1 && dias <= 7;
+  }
+  // Aviso do plano no topo de Pedidos: teste com folga = pílula pequena
+  // "Teste"; últimos 7 dias = renovação no Pix; vencido/suspenso = aviso
+  // atual; ativo com folga/liberado/sem plano = nada.
+  function planoAvisoHtml() {
+    var estado = planoEstado();
+    if (estado === "trial" && !planoAvisoRenovacaoPix()) {
+      return '<span class="pill-teste">Teste</span>';
+    }
+    if (planoAvisoRenovacaoPix()) {
+      var dias = planoDiasRestantes();
+      var quando = dias <= 1 ? "vence hoje/amanhã" : "vence em " + dias + " dias";
+      return '<div class="aviso">' + (estado === "trial" ? "Seu teste " : "Seu plano ") +
+        quando + " (" + esc(dataLabel(planoVencimento())) +
+        "). Faça a renovação no Pix para não parar de receber pedidos. " +
+        '<button class="btn btn-verde" id="btn-renovar-pix-aviso" style="margin-left:.5rem">Renovar no Pix</button></div>';
+    }
+    if (!podeOperar()) {
+      return '<div class="aviso">Plano ' + esc(planoLabel().toLowerCase()) +
+        ": você pode ver os pedidos, mas aceitar/enviar está pausado até renovar na aba Conta.</div>";
+    }
+    return "";
+  }
+  function ligarPlanoAviso() {
+    var b = $("btn-renovar-pix-aviso");
+    if (b) b.onclick = function () { view = "conta"; render(); };
+  }
   function planoLabel(p) {
     return { sem_plano: "Liberado sem vencimento (sem plano)",
       liberado: "Liberado sem vencimento", trial: "Em teste grátis", ativo: "Ativa",
@@ -583,7 +627,7 @@ window.CATALOGO_CONFIG = {
       campo("Senha *", '<input id="a-senha" type="password" required autocomplete="' +
         (cadastro ? "new-password" : "current-password") + '">') +
       '<button class="btn btn-primario btn-bloco" type="submit" id="a-enviar">' +
-        (cadastro ? "Criar conta (7 dias de teste grátis)" : "Entrar") + "</button>" +
+        (cadastro ? "Criar conta (30 dias de teste grátis)" : "Entrar") + "</button>" +
       "</form>" +
       '<p class="muted small">Mesmo e-mail e senha do aplicativo do estabelecimento. ' +
       "A sessão fica salva neste navegador; saia da conta em computadores compartilhados.</p>" +
@@ -633,7 +677,7 @@ window.CATALOGO_CONFIG = {
     return auth("signUp", email, senha).then(function (s) {
       session = s; salvarSessao();
       var now = Date.now(), codigo = gerarCodigo();
-      var trialFim = now + 7 * DIA;
+      var trialFim = now + TRIAL_DIAS * DIA;
       var perfilNovo = {
         nome: nome, descricao: "", endereco: endereco, telefone: telefone, slug: "",
         aberto: true, pixChave: "", catalogoAtivo: false, fotoPerfil: "",
@@ -642,7 +686,15 @@ window.CATALOGO_CONFIG = {
         planoStatus: "trial", planoNome: "Teste grátis", planoPreco: 0,
         planoInicioMillis: now, planoVencimentoMillis: trialFim, trialFimMillis: trialFim
       };
-      return createDoc("estabelecimentos", s.uid, perfilNovo).then(function () {
+      // Transição segura: regras antigas (v1.7, teste até 8 dias) recusam
+      // os 30 dias; nesse caso refaz com 7 dias para não quebrar o cadastro.
+      return createDoc("estabelecimentos", s.uid, perfilNovo).catch(function (e) {
+        if (!/PERMISSION_DENIED|insufficient permissions/i.test((e && e.message) || "")) throw e;
+        trialFim = now + 7 * DIA;
+        perfilNovo.planoVencimentoMillis = trialFim;
+        perfilNovo.trialFimMillis = trialFim;
+        return createDoc("estabelecimentos", s.uid, perfilNovo);
+      }).then(function () {
         var espelho = Object.assign({}, perfilNovo);
         delete espelho.codigoPareamento; delete espelho.planoNome;
         delete espelho.planoPreco; delete espelho.planoInicioMillis;
@@ -659,7 +711,7 @@ window.CATALOGO_CONFIG = {
         });
       }).then(function () {
         session.nome = nome; session.codigoPareamento = codigo; salvarSessao();
-        toast("Conta criada! Você ganhou 7 dias de teste grátis.");
+        toast("Conta criada! Você ganhou " + Math.round((trialFim - now) / DIA) + " dias de teste grátis.");
         return iniciarPainel();
       });
     });
@@ -834,9 +886,7 @@ window.CATALOGO_CONFIG = {
       return true;
     });
     $("main").innerHTML = titulo("Pedidos", "Pedidos do catálogo e comandas manuais, atualizando sozinho.") +
-      botaoLojaAbertaHtml() +
-      (podeOperar() ? "" : '<div class="aviso">Plano ' + esc(planoLabel().toLowerCase()) +
-        ": você pode ver os pedidos, mas aceitar/enviar está pausado até renovar na aba Conta.</div>") +
+      botaoLojaAbertaHtml() + planoAvisoHtml() +
       '<div class="row" style="margin-bottom:1rem"><button class="btn btn-primario fix" id="nova-comanda">+ Nova comanda manual</button>' +
       '<input id="busca-pedidos" placeholder="Buscar por código de retirada, nome ou telefone" value="' + esc(buscaPedidos) + '" style="flex:1;min-width:220px">' +
       '<button class="btn fix" id="btn-busca-pedidos">Buscar</button>' +
@@ -860,6 +910,7 @@ window.CATALOGO_CONFIG = {
       }).join("") + "</div>"
       : '<div class="card"><p class="muted">Nenhum pedido nesta lista.</p></div>');
     ligarBotaoLojaAberta();
+    ligarPlanoAviso();
     document.querySelectorAll("[data-filtro]").forEach(function (b) {
       b.onclick = function () { filtroPedidos = b.getAttribute("data-filtro"); render(); };
     });
@@ -1662,7 +1713,7 @@ window.CATALOGO_CONFIG = {
             : "Desligado: ligue para liberar a loja sem vencimento, independente do plano atual.") + "</p>" +
           '<div class="row">' +
           '<button class="btn btn-verde" data-admin="renovar" data-loja="' + esc(l.id) + '">Ativar / renovar +30 dias</button>' +
-          '<button class="btn" data-admin="trial" data-loja="' + esc(l.id) + '">Dar 7 dias de teste</button></div>' +
+          '<button class="btn" data-admin="trial" data-loja="' + esc(l.id) + '">Dar 30 dias de teste</button></div>' +
           '<div class="row" style="margin-top:.6rem">' +
           (planoEstado(l) === "suspenso"
             ? '<button class="btn btn-verde" data-admin="reativar" data-loja="' + esc(l.id) + '">Reativar</button>'
@@ -1778,10 +1829,10 @@ window.CATALOGO_CONFIG = {
     }
     if (acao === "trial") {
       if ((planoEstado(loja) === "ativo" || planoLiberadoLigado(loja)) &&
-          !confirm("Esta loja está ativa/liberada. Trocar por 7 dias de teste grátis?")) return;
+          !confirm("Esta loja está ativa/liberada. Trocar por 30 dias de teste grátis?")) return;
       return salvarPlanoLoja(loja, {
         planoStatus: "trial", planoNome: "Teste grátis", planoPreco: 0,
-        planoInicioMillis: now, planoVencimentoMillis: now + 7 * DIA, trialFimMillis: now + 7 * DIA
+        planoInicioMillis: now, planoVencimentoMillis: now + TRIAL_DIAS * DIA, trialFimMillis: now + TRIAL_DIAS * DIA
       });
     }
     if (acao === "reativar" && venc > now) {
