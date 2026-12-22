@@ -987,6 +987,17 @@ window.CATALOGO_CONFIG = {
         });
     });
   }
+  // Botão "Entregue" da loja (v1.20), igual ao app (EntregaLogic):
+  // qualquer estado não final de entrega; retirada não usa.
+  function podeMarcarEntregue(c) {
+    if (ehRetirada(c)) return false;
+    return ["novo", "aceito", "em_preparo", "pronto", "enviado_motoboy",
+      "aguardando", "aceita", "a_caminho"].indexOf(c.status) >= 0;
+  }
+  function comMotoboy(c) {
+    return ["enviado_motoboy", "aguardando", "aceita", "a_caminho"]
+      .indexOf(c.status) >= 0;
+  }
   function renderDetalhePedido() {
     var c = comandas.find(function (x) { return x.id === detalheId; });
     if (!c) { detalheId = null; return renderPedidos(); }
@@ -1001,6 +1012,7 @@ window.CATALOGO_CONFIG = {
         esc(c.codigoRetirada || "—") + ")</button>";
     }
     if (c.status === "pronto" && !ehRetirada(c)) acoes += '<button class="btn btn-laranja" data-acao="enviar">Enviar para o motoboy</button>';
+    if (podeMarcarEntregue(c)) acoes += '<button class="btn btn-verde" data-acao="entregue">\u2713 Entregue</button>';
     if (!terminal) acoes += '<button class="btn btn-vermelho" data-acao="cancelar">Cancelar pedido</button>';
     $("main").innerHTML = titulo("Pedido de " + (c.clienteNome || "cliente"),
         "Pedido " + codigoPedidoNumerico(c.id) + " • " +
@@ -1045,6 +1057,27 @@ window.CATALOGO_CONFIG = {
           pararSom();
           return atualizarComanda(c, { status: "cancelada", localizador: loc }, "Pedido cancelado.");
         }
+        // Concluir pedido existente (entregue pela loja / retirada) não é
+        // aceitar pedido novo: plano vencido/suspenso não bloqueia.
+        if (acao === "entregue") {
+          var aviso = comMotoboy(c)
+            ? " Ele já está com o motoboy: a comanda sai do aplicativo dele " +
+              "e a taxa não conta nos ganhos dele."
+            : " pela loja, sem passar pelo motoboy.";
+          if (!confirm("Marcar como entregue? O pedido de " +
+              (c.clienteNome || "cliente") + " será marcado como entregue" + aviso)) return;
+          pararSom();
+          return atualizarComanda(c, { status: "entregue",
+            deliveredAtMillis: Date.now(), entreguePor: "loja", localizador: loc },
+            "Pedido marcado como entregue.");
+        }
+        if (acao === "retirar") {
+          if (!confirm("O cliente informou o código " + (c.codigoRetirada || "") +
+              " e já pegou o pedido?")) return;
+          pararSom();
+          return atualizarComanda(c, { status: "entregue", deliveredAtMillis: Date.now() },
+            "Retirada concluída.");
+        }
         if (bloquearSePlano()) return;
         if (acao === "aceitar") {
           pararSom();
@@ -1055,12 +1088,6 @@ window.CATALOGO_CONFIG = {
           atualizarComanda(c, { status: "pronto", localizador: loc },
             ehRetirada(c) ? "Pronto para retirar. Código: " + (c.codigoRetirada || "")
               : "Pedido pronto.");
-        } else if (acao === "retirar") {
-          if (!confirm("O cliente informou o código " + (c.codigoRetirada || "") +
-              " e já pegou o pedido?")) return;
-          pararSom();
-          atualizarComanda(c, { status: "entregue", deliveredAtMillis: Date.now() },
-            "Retirada concluída.");
         } else if (acao === "enviar") {
           escolherMotoboy().then(function (m) {
             if (!m) return;
