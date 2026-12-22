@@ -467,6 +467,24 @@ body[data-estilo="compacto"] .categoria-titulo { margin: 1rem 0 .5rem; font-size
 /* Retirada no local: código do balcão bem grande na confirmação. */
 .retirada-codigo { font-size: 3.2rem; letter-spacing: .35rem; }
 
+/* ---------- promoção do dia com tempo (v1.18) ---------- */
+.categoria-titulo-promo { color: #c2410c; }
+.categoria-chip-promo { border-color: #ea580c; color: #c2410c; font-weight: 800; }
+.produto-promocao { border: 2px solid #ea580c; box-shadow: 0 6px 22px rgba(234, 88, 12, .22); }
+.selo-promocao {
+  align-self: flex-start; background: #ea580c; color: #fff;
+  font-size: .72rem; font-weight: 900; letter-spacing: .04em;
+  border-radius: 999px; padding: .22rem .6rem; margin-bottom: .35rem;
+}
+.promocao-contagem { margin: .3rem 0 0; color: #c2410c; font-weight: 800; font-size: .88rem; }
+.produto-precos { display: inline-flex; align-items: baseline; gap: .45rem; flex-wrap: wrap; }
+.produto-preco-antigo { color: var(--muted); text-decoration: line-through; font-size: .92rem; }
+.produto-preco-promo { color: #c2410c; font-size: 1.18rem; }
+.checkout-item-promo-mantida { color: #c2410c; font-size: .85rem; font-weight: 700; margin-top: .15rem; }
+body[data-tema="escuro"] .categoria-titulo-promo,
+body[data-tema="escuro"] .promocao-contagem,
+body[data-tema="escuro"] .produto-preco-promo { color: #fb923c; }
+
 </style>
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ccircle cx='50' cy='50' r='46' fill='%23c2410c'/%3E%3Ctext x='50' y='66' font-size='52' text-anchor='middle' fill='white' font-family='sans-serif' font-weight='bold'%3EC%3C/text%3E%3C/svg%3E">
 </head>
@@ -842,7 +860,8 @@ window.CATALOGO_CONFIG = {
                             //  planoStatus, planoVencimentoMillis, trialFimMillis} (plano: uso interno, nunca exibido)
   var produtos = [];        // {id, nome, descricao, preco, categoria, fotoUrl, ordem}
   var bairros = [];         // {id, nome, taxa, ordem}
-  var carrinho = {};        // produtoId -> quantidade
+  var carrinho = {};        // produtoId -> {quantidade, precoUnitario, precoOriginal, promocao}
+  var promocoesAtivasConhecidas = {}; // ids em promoção na última conferência (p/ detectar vencimento)
   var enviando = false;
   var pedidoAtual = null;   // {id, total, formaPagamento, trocoPara, enderecoResumo, itensLinhas}
   var pollTimer = null;
@@ -903,7 +922,7 @@ window.CATALOGO_CONFIG = {
       loja.planoVencimentoMillis = Date.now() - 1000;
     }
     produtos = [
-      { id: "d1", nome: "X-Burger da Casa", descricao: "Hambúrguer 150g, queijo, alface, tomate e molho especial no pão brioche.", preco: 24.9, categoria: "Lanches", fotoUrl: "data:image/svg+xml," + encodeURIComponent("<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 400 300'><rect width='400' height='300' fill='#134E4A'/><circle cx='200' cy='140' r='82' fill='#FDE68A'/><rect x='92' y='218' width='216' height='34' rx='17' fill='#FFFFFF'/></svg>"), ordem: 1 },
+      { id: "d1", nome: "X-Burger da Casa", descricao: "Hambúrguer 150g, queijo, alface, tomate e molho especial no pão brioche.", preco: 24.9, promocaoAtiva: true, precoPromocional: 19.9, promocaoFimMillis: Date.now() + 2 * 3600000 + 15 * 60000, categoria: "Lanches", fotoUrl: "data:image/svg+xml," + encodeURIComponent("<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 400 300'><rect width='400' height='300' fill='#134E4A'/><circle cx='200' cy='140' r='82' fill='#FDE68A'/><rect x='92' y='218' width='216' height='34' rx='17' fill='#FFFFFF'/></svg>"), ordem: 1 },
       { id: "d2", nome: "X-Bacon Duplo", descricao: "Dois hambúrgueres, bacon crocante, cheddar e cebola caramelizada.", preco: 34.9, categoria: "Lanches", fotoUrl: "data:image/svg+xml," + encodeURIComponent("<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 400 300'><rect width='400' height='300' fill='#134E4A'/><circle cx='200' cy='140' r='82' fill='#FDE68A'/><rect x='92' y='218' width='216' height='34' rx='17' fill='#FFFFFF'/></svg>"), ordem: 2 },
       { id: "d3", nome: "Batata Frita Grande", descricao: "Porção generosa com páprica e maionese da casa.", preco: 18.0, categoria: "Lanches", fotoUrl: "data:image/svg+xml," + encodeURIComponent("<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 400 300'><rect width='400' height='300' fill='#134E4A'/><circle cx='200' cy='140' r='82' fill='#FDE68A'/><rect x='92' y='218' width='216' height='34' rx='17' fill='#FFFFFF'/></svg>"), ordem: 3 },
       { id: "d4", nome: "Pizza Marguerita", descricao: "Molho de tomate, mussarela, manjericão fresco e azeite. 8 fatias.", preco: 49.9, categoria: "Pizzas", fotoUrl: "", ordem: 1 },
@@ -1016,6 +1035,7 @@ window.CATALOGO_CONFIG = {
   function vNum(n) { return { doubleValue: arredondar(n) }; }
   function vInt(n) { return { integerValue: String(Math.round(num(n))) }; }
   function vNulo() { return { nullValue: null }; }
+  function vBool(b) { return { booleanValue: !!b }; }
 
   function criarComanda(dados) {
     var agora = Date.now();
@@ -1033,17 +1053,18 @@ window.CATALOGO_CONFIG = {
       itensDetalhe: {
         arrayValue: {
           values: dados.itensDetalhe.map(function (item) {
-            return {
-              mapValue: {
-                fields: {
-                  produtoId: vStr(item.produtoId),
-                  nome: vStr(item.nome),
-                  preco: vNum(item.preco),
-                  quantidade: vInt(item.quantidade),
-                  subtotal: vNum(item.subtotal)
-                }
-              }
+            var campos = {
+              produtoId: vStr(item.produtoId),
+              nome: vStr(item.nome),
+              preco: vNum(item.preco),
+              quantidade: vInt(item.quantidade),
+              subtotal: vNum(item.subtotal)
             };
+            if (item.promocao) {
+              campos.promocao = vBool(true);
+              campos.precoOriginal = vNum(item.precoOriginal);
+            }
+            return { mapValue: { fields: campos } };
           })
         }
       },
@@ -1100,6 +1121,9 @@ window.CATALOGO_CONFIG = {
         nome: texto(d.nome),
         descricao: texto(d.descricao),
         preco: Math.max(0, arredondar(num(d.preco))),
+        promocaoAtiva: d.promocaoAtiva === true,
+        precoPromocional: Math.max(0, arredondar(num(d.precoPromocional))),
+        promocaoFimMillis: Math.max(0, Math.floor(num(d.promocaoFimMillis))),
         categoria: texto(d.categoria) || "Cardápio",
         fotoUrl: urlFotoSegura(d.fotoUrl),
         ordem: num(d.ordem, 9999)
@@ -1210,19 +1234,68 @@ window.CATALOGO_CONFIG = {
   }
 
   /* ---------------- catálogo ---------------- */
-  function qtdNoCarrinho(id) { return carrinho[id] || 0; }
+  /* Promoção do dia com tempo (v1.18): ativa só se ligada, com valor
+     válido menor que o normal e término no futuro. Ao vencer, sai do
+     destaque e o preço volta ao normal sozinho. Quem já colocou no
+     carrinho durante a promoção mantém o preço promocional neste
+     carrinho (avisado na tela) — o total nunca muda de surpresa. */
+  function promocaoAtiva(p, agora) {
+    agora = agora || Date.now();
+    return !!(p && p.promocaoAtiva && p.preco > 0 && p.precoPromocional > 0 &&
+      p.precoPromocional < p.preco && p.promocaoFimMillis > agora);
+  }
+  function precoAtual(p, agora) {
+    return promocaoAtiva(p, agora) ? p.precoPromocional : p.preco;
+  }
+  function descontoPercentual(p) {
+    if (!p || !(p.preco > 0) || !(p.precoPromocional > 0) || p.precoPromocional >= p.preco) return 0;
+    return Math.round((1 - p.precoPromocional / p.preco) * 100);
+  }
+  function restanteTexto(fim, agora) {
+    var falta = fim - (agora || Date.now());
+    if (falta <= 0) return "";
+    var seg = Math.ceil(falta / 1000);
+    var h = Math.floor(seg / 3600), m = Math.floor((seg % 3600) / 60), s = seg % 60;
+    function dois(n) { return (n < 10 ? "0" : "") + n; }
+    return h > 0 ? dois(h) + ":" + dois(m) + ":" + dois(s) : dois(m) + ":" + dois(s);
+  }
+  function horaTermino(fim) {
+    return new Date(fim).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" });
+  }
 
-  function definirQtd(id, qtd) {
+  function qtdNoCarrinho(id) {
+    var e = carrinho[id];
+    return e ? e.quantidade : 0;
+  }
+
+  function definirQtd(produto, qtd) {
     qtd = Math.max(0, Math.min(99, Math.floor(num(qtd))));
-    if (qtd === 0) delete carrinho[id];
-    else carrinho[id] = qtd;
+    if (qtd === 0) { delete carrinho[produto.id]; return; }
+    var atual = carrinho[produto.id];
+    if (atual) {
+      atual.quantidade = qtd; // mantém o preço de quando entrou no carrinho
+    } else {
+      var promo = promocaoAtiva(produto);
+      carrinho[produto.id] = {
+        quantidade: qtd,
+        precoUnitario: precoAtual(produto),
+        precoOriginal: produto.preco,
+        promocao: promo
+      };
+    }
   }
 
   function itensDoCarrinho() {
     return produtos.filter(function (p) { return qtdNoCarrinho(p.id) > 0; })
       .map(function (p) {
-        var q = qtdNoCarrinho(p.id);
-        return { produto: p, quantidade: q, subtotal: arredondar(p.preco * q) };
+        var e = carrinho[p.id];
+        return {
+          produto: p, quantidade: e.quantidade,
+          precoUnitario: e.precoUnitario, precoOriginal: e.precoOriginal,
+          promocao: !!e.promocao,
+          promocaoVencidaMantida: !!e.promocao && !promocaoAtiva(p),
+          subtotal: arredondar(e.precoUnitario * e.quantidade)
+        };
       });
   }
   function subtotalCarrinho() {
@@ -1240,7 +1313,7 @@ window.CATALOGO_CONFIG = {
       btn.type = "button";
       btn.setAttribute("aria-label", "Adicionar " + produto.nome + " ao pedido");
       btn.addEventListener("click", function () {
-        definirQtd(produto.id, 1);
+        definirQtd(produto, 1);
         aoMudar();
       });
       wrap.appendChild(btn);
@@ -1250,7 +1323,7 @@ window.CATALOGO_CONFIG = {
       menos.type = "button";
       menos.setAttribute("aria-label", "Diminuir quantidade de " + produto.nome);
       menos.addEventListener("click", function () {
-        definirQtd(produto.id, qtdNoCarrinho(produto.id) - 1);
+        definirQtd(produto, qtdNoCarrinho(produto.id) - 1);
         aoMudar();
       });
       var valor = el("span", "qtd-valor", String(q));
@@ -1259,7 +1332,7 @@ window.CATALOGO_CONFIG = {
       mais.type = "button";
       mais.setAttribute("aria-label", "Aumentar quantidade de " + produto.nome);
       mais.addEventListener("click", function () {
-        definirQtd(produto.id, qtdNoCarrinho(produto.id) + 1);
+        definirQtd(produto, qtdNoCarrinho(produto.id) + 1);
         aoMudar();
       });
       controle.appendChild(menos);
@@ -1271,7 +1344,8 @@ window.CATALOGO_CONFIG = {
   }
 
   function cartaoProduto(produto) {
-    var card = el("article", "produto");
+    var promo = promocaoAtiva(produto);
+    var card = el("article", "produto" + (promo ? " produto-promocao" : ""));
 
     var foto = el("div", "produto-foto");
     var inicial = el("span", "", (produto.nome || "?").charAt(0).toUpperCase());
@@ -1289,11 +1363,27 @@ window.CATALOGO_CONFIG = {
     card.appendChild(foto);
 
     var info = el("div", "produto-info");
+    if (promo) {
+      var pct = descontoPercentual(produto);
+      info.appendChild(el("span", "selo-promocao",
+        "🔥 PROMOÇÃO DO DIA" + (pct > 0 ? " -" + pct + "%" : "")));
+    }
     info.appendChild(el("h3", "produto-nome", produto.nome));
     if (produto.descricao) info.appendChild(el("p", "produto-descricao", produto.descricao));
+    if (promo) {
+      var contagem = el("p", "promocao-contagem",
+        "⏰ Termina em " + restanteTexto(produto.promocaoFimMillis) +
+        " (às " + horaTermino(produto.promocaoFimMillis) + ")");
+      contagem.setAttribute("data-promo-fim", String(produto.promocaoFimMillis));
+      info.appendChild(contagem);
+    }
 
     var rodape = el("div", "produto-rodape");
-    rodape.appendChild(el("span", "produto-preco", brl(produto.preco)));
+    var precos = el("span", "produto-precos");
+    if (promo) precos.appendChild(el("span", "produto-preco-antigo", brl(produto.preco)));
+    precos.appendChild(el("span", "produto-preco" + (promo ? " produto-preco-promo" : ""),
+      brl(precoAtual(produto))));
+    rodape.appendChild(precos);
     rodape.appendChild(controleQuantidade(produto, function () {
       renderizarProdutos();
       atualizarBarraCarrinho();
@@ -1324,8 +1414,15 @@ window.CATALOGO_CONFIG = {
       return a.localeCompare(b, "pt-BR");
     });
 
+    var promocoes = visiveis.filter(function (p) { return promocaoAtiva(p); });
+
     var nav = $("categorias-nav");
     nav.innerHTML = "";
+    if (promocoes.length) {
+      var chipPromo = el("a", "categoria-chip categoria-chip-promo", "🔥 Promoção do dia");
+      chipPromo.href = "#categoria-promocao";
+      nav.appendChild(chipPromo);
+    }
     ordemCategorias.forEach(function (categoria, i) {
       var chip = el("a", "categoria-chip", categoria);
       chip.href = "#categoria-" + i;
@@ -1334,6 +1431,14 @@ window.CATALOGO_CONFIG = {
 
     var container = $("produtos");
     container.innerHTML = "";
+    if (promocoes.length) {
+      var tituloPromo = el("h2", "categoria-titulo categoria-titulo-promo", "🔥 Promoção do dia");
+      tituloPromo.id = "categoria-promocao";
+      container.appendChild(tituloPromo);
+      var listaPromo = el("div", "categoria-produtos");
+      promocoes.forEach(function (p) { listaPromo.appendChild(cartaoProduto(p)); });
+      container.appendChild(listaPromo);
+    }
     ordemCategorias.forEach(function (categoria, i) {
       var titulo = el("h2", "categoria-titulo", categoria);
       titulo.id = "categoria-" + i;
@@ -1351,6 +1456,31 @@ window.CATALOGO_CONFIG = {
       $("sem-resultados").textContent = "Nenhum item encontrado para essa busca.";
     }
   }
+
+  // Contagem regressiva das promoções: atualiza os textos a cada segundo
+  // e, quando uma vence, re-renderiza (sai do destaque, preço normal).
+  // O carrinho mantém o preço promocional de quem já tinha colocado.
+  function conferirPromocoes() {
+    var agora = Date.now();
+    document.querySelectorAll("[data-promo-fim]").forEach(function (n) {
+      var fim = num(n.getAttribute("data-promo-fim"));
+      n.textContent = "⏰ Termina em " + restanteTexto(fim, agora) +
+        " (às " + horaTermino(fim) + ")";
+    });
+    var venceu = false;
+    produtos.forEach(function (p) {
+      var ativa = promocaoAtiva(p, agora);
+      if (promocoesAtivasConhecidas[p.id] && !ativa) venceu = true;
+      if (ativa) promocoesAtivasConhecidas[p.id] = true;
+      else delete promocoesAtivasConhecidas[p.id];
+    });
+    if (venceu) {
+      renderizarProdutos();
+      atualizarBarraCarrinho();
+      if (!$("view-checkout").hidden) renderizarCheckout();
+    }
+  }
+  setInterval(conferirPromocoes, 1000);
 
   function atualizarBarraCarrinho() {
     var barra = $("cart-bar");
@@ -1445,7 +1575,13 @@ window.CATALOGO_CONFIG = {
       var linha = el("div", "checkout-item");
       var info = el("div", "checkout-item-info");
       info.appendChild(el("div", "checkout-item-nome", item.produto.nome));
-      info.appendChild(el("div", "checkout-item-preco", brl(item.produto.preco) + " cada"));
+      info.appendChild(el("div", "checkout-item-preco",
+        brl(item.precoUnitario) + " cada" +
+        (item.promocao ? " (promoção, de " + brl(item.precoOriginal) + ")" : "")));
+      if (item.promocaoVencidaMantida) {
+        info.appendChild(el("div", "checkout-item-promo-mantida",
+          "A promoção terminou, mas o preço promocional ficou garantido neste carrinho."));
+      }
       linha.appendChild(info);
       linha.appendChild(controleQuantidade(item.produto, function () {
         renderizarCheckout();
@@ -1566,13 +1702,16 @@ window.CATALOGO_CONFIG = {
       referencia: retirada ? "" : texto($("f-referencia").value),
       bairro: retirada ? "" : bairro.nome,
       itens: itens.map(function (i) {
-        return i.quantidade + "x " + i.produto.nome + " — " + brl(i.subtotal);
+        return i.quantidade + "x " + i.produto.nome +
+          (i.promocao ? " (promoção)" : "") + " — " + brl(i.subtotal);
       }).join("\n"),
       itensDetalhe: itens.map(function (i) {
         return {
           produtoId: i.produto.id,
           nome: i.produto.nome,
-          preco: i.produto.preco,
+          preco: i.precoUnitario,
+          precoOriginal: i.precoOriginal,
+          promocao: i.promocao,
           quantidade: i.quantidade,
           subtotal: i.subtotal
         };

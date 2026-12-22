@@ -119,6 +119,11 @@ td,th{padding:.45rem .3rem;border-bottom:1px solid #223145;text-align:left;verti
   .grid-2{grid-template-columns:1fr}
 }
 
+/* promoção do dia com tempo (v1.18) */
+.promo-selo{display:inline-block;background:var(--orange);color:#2a1500;font-weight:900;border-radius:999px;padding:.2rem .65rem;margin:.35rem 0 .1rem;font-size:.82rem}
+.promo-contagem{color:var(--orange);font-weight:800;margin:.2rem 0}
+.promo-card{border-color:var(--orange)}
+
 </style>
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Crect width='100' height='100' rx='22' fill='%2300c2a8'/%3E%3Ctext x='50' y='68' font-size='54' text-anchor='middle' fill='%230b0f14' font-family='sans-serif' font-weight='bold'%3EM%3C/text%3E%3C/svg%3E">
 </head>
@@ -863,7 +868,9 @@ window.CATALOGO_CONFIG = {
   function itensTexto(c) {
     if (texto(c.itens)) return c.itens;
     return (c.itensDetalhe || []).map(function (i) {
-      return num(i.quantidade, 1) + "x " + texto(i.nome) + " — " + brl(num(i.subtotal));
+      return num(i.quantidade, 1) + "x " + texto(i.nome) +
+        (i.promocao ? " (promoção, de " + brl(num(i.precoOriginal)) + ")" : "") +
+        " — " + brl(num(i.subtotal));
     }).join("\n");
   }
 
@@ -1216,6 +1223,35 @@ window.CATALOGO_CONFIG = {
     };
   }
 
+  /* Promoção do dia com tempo (v1.18) */
+  function promocaoAtiva(p, agora) {
+    agora = agora || Date.now();
+    return !!(p && p.promocaoAtiva && num(p.preco) > 0 && num(p.precoPromocional) > 0 &&
+      num(p.precoPromocional) < num(p.preco) && num(p.promocaoFimMillis) > agora);
+  }
+  function promocaoEncerrada(p, agora) {
+    agora = agora || Date.now();
+    return !!(p && p.promocaoAtiva && num(p.promocaoFimMillis) > 0 &&
+      num(p.promocaoFimMillis) <= agora);
+  }
+  function restanteTexto(fim, agora) {
+    var falta = fim - (agora || Date.now());
+    if (falta <= 0) return "";
+    var seg = Math.ceil(falta / 1000);
+    var h = Math.floor(seg / 3600), m = Math.floor((seg % 3600) / 60), s2 = seg % 60;
+    function dois(n) { return (n < 10 ? "0" : "") + n; }
+    return h > 0 ? dois(h) + ":" + dois(m) + ":" + dois(s2) : dois(m) + ":" + dois(s2);
+  }
+  setInterval(function () {
+    var venceu = false;
+    document.querySelectorAll("[data-promo-fim]").forEach(function (n) {
+      var fim = num(n.getAttribute("data-promo-fim"));
+      if (fim <= Date.now()) venceu = true;
+      else n.textContent = "⏰ Termina em " + restanteTexto(fim);
+    });
+    if (venceu && view === "produtos" && !formAberto) renderProdutos();
+  }, 1000);
+
   /* ---------------- produtos e bairros ---------------- */
   function renderProdutos() {
     $("main").innerHTML = titulo("Produtos", "Itens e preços do catálogo digital.") +
@@ -1225,7 +1261,18 @@ window.CATALOGO_CONFIG = {
         return '<article class="card"><div class="row">' +
           (foto ? '<img class="produto-foto fix" src="' + esc(foto) + '" alt="">' : "") +
           '<div><div class="top-row"><strong>' + esc(p.nome) + '</strong><span class="price">' +
-          brl(num(p.preco)) + "</span></div>" +
+          (promocaoAtiva(p)
+            ? '<s class="muted">' + brl(num(p.preco)) + "</s> " + brl(num(p.precoPromocional))
+            : brl(num(p.preco))) + "</span></div>" +
+          (promocaoAtiva(p)
+            ? '<p class="promo-selo">🔥 PROMOÇÃO DO DIA' +
+              (num(p.preco) > 0 ? " -" + Math.round((1 - num(p.precoPromocional) / num(p.preco)) * 100) + "%" : "") +
+              '</p><p class="promo-contagem" data-promo-fim="' + num(p.promocaoFimMillis) +
+              '">⏰ Termina em ' + restanteTexto(num(p.promocaoFimMillis)) + "</p>"
+            : promocaoEncerrada(p)
+              ? '<p class="muted small"><strong>Promoção encerrada</strong> (era ' +
+                brl(num(p.precoPromocional)) + ") — edite para reativar</p>"
+              : "") +
           '<p class="muted small">' + esc(p.categoria || "Sem categoria") + "</p>" +
           (p.descricao ? "<p>" + esc(p.descricao) + "</p>" : "") +
           '<p class="status" style="color:' + (p.disponivel === false ? "var(--red)" : "var(--green)") + '">' +
@@ -1259,12 +1306,35 @@ window.CATALOGO_CONFIG = {
       '<div class="grid-2"><div>' + campo("Preço (R$) *", '<input id="p-preco" inputmode="decimal" value="' + esc(moneyInput(p && p.preco)) + '">') +
       '</div><div>' + campo("Categoria", '<input id="p-categoria" value="' + esc(p && p.categoria || "") + '">') + "</div></div>" +
       campoFoto("p-foto", foto.valor, "Foto do produto") +
+      '<div class="card promo-card"><h3>🔥 Promoção do dia</h3>' +
+      (p && promocaoEncerrada(p)
+        ? '<p class="muted small">A promoção anterior terminou. Ligue, confira o valor e escolha o tempo para reativar.</p>' : "") +
+      (p && promocaoAtiva(p)
+        ? '<p class="promo-contagem" data-promo-fim="' + num(p.promocaoFimMillis) +
+          '">⏰ Termina em ' + restanteTexto(num(p.promocaoFimMillis)) + "</p>" : "") +
+      '<label class="check"><input type="checkbox" id="p-promo"' +
+        (p && promocaoAtiva(p) ? " checked" : "") + "> Promoção ligada</label>" +
+      '<div id="p-promo-campos">' +
+      '<div class="grid-2"><div>' +
+      campo("Valor da promoção (R$)", '<input id="p-promo-preco" inputmode="decimal" value="' +
+        esc(moneyInput(p && p.precoPromocional)) + '">') +
+      '</div><div>' +
+      campo("Vale por quanto tempo?", '<select id="p-promo-duracao">' +
+        (p && promocaoAtiva(p) ? '<option value="manter">Manter o tempo atual</option>' : "") +
+        '<option value="1">1 hora</option><option value="3">3 horas</option>' +
+        '<option value="6">6 horas</option><option value="dia">Até o fim do dia</option></select>') +
+      "</div></div>" +
+      '<p class="muted small">No catálogo fica em destaque com contagem regressiva; ao vencer, o preço volta ao normal sozinho.</p>' +
+      "</div></div>" +
       '<label class="check"><input type="checkbox" id="p-disponivel"' +
         (!p || p.disponivel !== false ? " checked" : "") + "> Disponível no catálogo</label>" +
       '<div class="row"><button class="btn" type="button" id="p-voltar">Voltar</button>' +
       (p ? '<button class="btn btn-vermelho" type="button" id="p-excluir">Excluir produto</button>' : "") +
       '<button class="btn btn-primario" type="submit">Salvar produto</button></div></form>';
     ligarCampoFoto("p-foto", foto, 800, 135 * 1024);
+    function sincronizarPromo() { $("p-promo-campos").hidden = !$("p-promo").checked; }
+    $("p-promo").onchange = sincronizarPromo;
+    sincronizarPromo();
     $("p-voltar").onclick = function () { formAberto = false; render(); };
     if (p) $("p-excluir").onclick = function () {
       if (!confirm('Excluir "' + p.nome + '" do catálogo?')) return;
@@ -1275,9 +1345,26 @@ window.CATALOGO_CONFIG = {
     $("form-produto").onsubmit = function (ev) {
       ev.preventDefault();
       var now = Date.now();
+      var precoNormal = parseMoney($("p-preco").value);
+      var promoLigada = $("p-promo").checked;
+      var precoPromo = parseMoney($("p-promo-preco").value);
+      var fimPromo = 0;
+      if (promoLigada) {
+        var dur = $("p-promo-duracao").value;
+        if (dur === "manter" && p) fimPromo = num(p.promocaoFimMillis);
+        else if (dur === "dia") { var d = new Date(now); d.setHours(23, 59, 59, 999); fimPromo = d.getTime(); }
+        else fimPromo = now + num(dur, 1) * 3600000;
+        if (precoNormal <= 0) return alert("Informe o preço normal do produto antes da promoção.");
+        if (precoPromo <= 0) return alert("Informe o valor da promoção.");
+        if (precoPromo >= precoNormal) return alert("O valor da promoção precisa ser menor que o preço normal.");
+        if (fimPromo <= now) return alert("Escolha por quanto tempo a promoção vale.");
+      }
       var fields = {
         estabelecimentoId: session.uid, nome: texto($("p-nome").value),
-        descricao: texto($("p-descricao").value), preco: parseMoney($("p-preco").value),
+        descricao: texto($("p-descricao").value), preco: precoNormal,
+        promocaoAtiva: promoLigada,
+        precoPromocional: precoPromo > 0 ? precoPromo : num(p && p.precoPromocional),
+        promocaoFimMillis: promoLigada ? fimPromo : 0,
         categoria: texto($("p-categoria").value), fotoUrl: foto.valor,
         disponivel: $("p-disponivel").checked,
         ordem: p ? num(p.ordem) : produtos.reduce(function (m, x) { return Math.max(m, num(x.ordem)); }, 0) + 1,
