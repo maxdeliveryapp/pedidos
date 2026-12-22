@@ -62,8 +62,7 @@ input,select,textarea{font:inherit}
 .btn-vermelho{background:var(--red);color:#fff}
 .btn:disabled{opacity:.45;cursor:not-allowed}
 .btn-bloco{width:100%}
-.btn-loja{width:100%;font-size:1.2rem;padding:1.05rem 1.1rem;margin-bottom:1rem;text-align:left}
-.btn-loja small{display:block;font-size:.92rem;font-weight:600;opacity:.88;margin-top:.25rem}
+.btn-loja{width:auto;display:inline-block;font-size:.95rem;padding:.45rem .95rem;min-height:38px;border-radius:999px;margin-bottom:.8rem}
 .campo{margin-bottom:.9rem}
 .campo label{display:block;font-weight:700;color:var(--muted);margin-bottom:.35rem;font-size:.92rem}
 .campo input,.campo select,.campo textarea{width:100%;background:var(--card);color:var(--text);border:1px solid #2b3a4a;border-radius:12px;padding:.8rem .9rem;min-height:50px}
@@ -461,19 +460,29 @@ window.CATALOGO_CONFIG = {
     } else {
       detalhe = "Loja e catálogo pausados, sem receber pedidos. Clique para abrir os dois.";
     }
+    // Pílula pequena só com o estado (v1.16); o detalhe vira dica (title).
     return '<button class="btn btn-loja ' + (aberta ? "btn-verde" : "btn-vermelho") +
-      '" id="btn-loja-aberta">' + (aberta ? "● LOJA ABERTA" : "○ LOJA FECHADA") +
-      "<small>" + esc(detalhe) + "</small></button>";
+      '" id="btn-loja-aberta" title="' + esc(detalhe) + '">' +
+      (aberta ? "● Loja aberta" : "○ Loja fechada") + "</button>";
   }
   function ligarBotaoLojaAberta() {
     var b = $("btn-loja-aberta");
     if (!b) return;
     b.onclick = function () {
       if (lojaAberta()) {
-        if (!confirm("Fechar a loja e o catálogo?\n\nO catálogo para de receber " +
-            "pedidos novos na hora. Os pedidos já feitos continuam aqui para você concluir.")) return;
+        var aviso = "Fechar a loja e o catálogo?\n\nO catálogo para de receber " +
+          "pedidos novos na hora. Os pedidos já feitos continuam aqui para você concluir.";
+        if (!podeOperar()) {
+          aviso += "\n\nPlano " + planoLabel().toLowerCase() +
+            ": o catálogo já está pausado até renovar, independente deste botão.";
+        }
+        if (!confirm(aviso)) return;
         alternarLojaAberta(false, b);
       } else {
+        var p = perfil || {};
+        if ((p.aberto !== false) !== !!p.catalogoAtivo) {
+          toast("Loja e catálogo estavam diferentes; abrindo os dois.");
+        }
         alternarLojaAberta(true, b);
       }
     };
