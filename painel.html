@@ -232,6 +232,10 @@ window.CATALOGO_CONFIG = {
    ligado para o catálogo mostrar "Loja fechada" com o cardápio);
    ao carregar o perfil e ao salvar o horário, "aberto" é
    sincronizado com o efetivo no privado e no espelho.
+   Produtos físicos (v1.34): produto pode ter garantia opcional e, em
+   roupas, cores/tamanhos que o cliente escolhe no catálogo; o CPF que
+   o cliente informa fica na coleção privada dadosCliente (só a loja
+   dona e o admin leem; motoboy não vê; impressão só mascarado).
    Demonstração: abrir com ?demo=1 usa dados fictícios locais (sem rede,
    sem salvar sessão) para testar pedidos, impressão, comanda manual e
    o Admin (inclusive excluir loja fictícia).
@@ -260,6 +264,7 @@ window.CATALOGO_CONFIG = {
   var comandas = [], produtos = [], bairros = [], motoboys = [], mensagens = [];
   var ingredientes = [];
   var referencias = [], buscaReferencias = "";
+  var cpfCache = {}; // comandaId -> dígitos do CPF ("" = sem CPF/erro)
   // Questionário de perfil: uma vez por conta nesta sessão (pular/
   // concluir grava questionarioPerfilVisto e não insiste).
   var questionarioDecididoSessao = false, questionarioAberto = false;
@@ -799,14 +804,27 @@ window.CATALOGO_CONFIG = {
     }
     var db = { users: {}, estabelecimentos: {}, catalogos: {}, slugs: {},
       codigos: {}, motoboys: {}, produtos: {}, ingredientes: {},
-      referencias: {},
+      referencias: {}, dadosCliente: {},
       bairros: {}, comandas: {},
       mensagens: {}, planos: {}, config: {}, admins: {}, pagamentos: {} };
+    // ?demo=1&tipo=produtos: demonstração vira loja de roupas
+    // (garantia, cor/tamanho e CPF fictício no detalhe do pedido).
+    var demoProdutos = false;
+    try {
+      demoProdutos = new URLSearchParams(window.location.search)
+        .get("tipo") === "produtos";
+    } catch (e) { demoProdutos = false; }
     var minha = loja("demo-loja", "Loja Demonstração", "loja-demonstracao", {
       emailCadastro: "demonstracao@exemplo.com",
       codigoPareamento: "DEMO12", planoStatus: "trial", planoNome: "Teste grátis",
       planoPreco: 0, planoDesconto: 10, planoInicioMillis: now - 5 * DIA,
       planoVencimentoMillis: now + 25 * DIA, trialFimMillis: now + 25 * DIA });
+    if (demoProdutos) {
+      minha.nome = "Loja Vitrine (demonstração)";
+      minha.tipoLoja = "produtos";
+      minha.segmento = "Roupas";
+      minha.questionarioPerfilVisto = true;
+    }
     var ficticias = [
       loja("demo-loja-teste", "Lanchonete Exemplo (teste)", "lanchonete-exemplo", {
         tipoLoja: "alimentacao", segmento: "Lanche",
@@ -876,6 +894,9 @@ window.CATALOGO_CONFIG = {
       createdBy: alvo, createdByTipo: "estabelecimento",
       createdByNome: "Loja fictícia",
       createdAtMillis: now, updatedAtMillis: now };
+    db.dadosCliente["demo-comanda-alvo"] = { estabelecimentoId: alvo,
+      comandaId: "demo-comanda-alvo", clienteCpf: "12345678909",
+      createdAtMillis: now - DIA, updatedAtMillis: now - DIA };
     db.motoboys["demo-motoboy-alvo"] = { estabelecimentoId: alvo,
       nome: "Motoboy da loja fictícia", telefone: "(11) 90000-0010",
       email: "motoboy.teste@exemplo.com", vinculado: true, online: false };
@@ -994,6 +1015,34 @@ window.CATALOGO_CONFIG = {
       subtotal: 17.9, valorPedido: 17.9, total: 17.9,
       formaPagamento: "Cartão", createdAtMillis: now - 2700000,
       acceptedAtMillis: now - 2400000 });
+    if (demoProdutos) {
+      db.produtos["demo-prod-camiseta"] = { estabelecimentoId: "demo-loja",
+        nome: "Camiseta Básica (demonstração)", descricao: "Algodão premium.",
+        preco: 59.9, categoria: "Roupas", fotoUrl: "", disponivel: true,
+        ordem: 1, garantia: "90 dias",
+        cores: ["Preto", "Branco", "Azul"], tamanhos: ["P", "M", "G", "GG"],
+        createdAtMillis: now, updatedAtMillis: now };
+      db.produtos["demo-prod-tenis"] = { estabelecimentoId: "demo-loja",
+        nome: "Tênis de Corrida (demonstração)", descricao: "",
+        preco: 249.9, categoria: "Calçados", fotoUrl: "", disponivel: true,
+        ordem: 2, garantia: "12 meses", cores: [], tamanhos: [],
+        createdAtMillis: now, updatedAtMillis: now };
+      comanda("demo-pedido-roupa", {
+        clienteNome: "Cliente Roupa (demonstração)", status: "aceito",
+        acceptedAtMillis: now - 900000,
+        itens: "1x Camiseta Básica (demonstração) (cor Preto, tamanho M; " +
+          "garantia: 90 dias) — R$ 59,90",
+        itensDetalhe: [{ produtoId: "demo-prod-camiseta",
+          nome: "Camiseta Básica (demonstração)", quantidade: 1,
+          preco: 59.9, precoUnitario: 59.9, subtotal: 59.9,
+          cor: "Preto", tamanho: "M", garantia: "90 dias" }],
+        subtotal: 59.9, valorPedido: 59.9, total: 63.9 });
+      // CPF fictício válido, só na coleção privada da demonstração.
+      db.dadosCliente["demo-pedido-roupa"] = {
+        estabelecimentoId: "demo-loja", comandaId: "demo-pedido-roupa",
+        clienteCpf: "12345678909",
+        createdAtMillis: now - 900000, updatedAtMillis: now - 900000 };
+    }
     comanda("demo-pedido-entregue", {
       clienteNome: "Cliente Entregue (demonstração)", status: "entregue",
       entreguePor: "motoboy", motoboyId: "demo-motoboy",
@@ -1306,6 +1355,43 @@ window.CATALOGO_CONFIG = {
     return m === "entrega" || m === "retirada" ? m : "ambos";
   }
   function ehAlimentacao(p) { return tipoLojaDe(p) === "alimentacao"; }
+  function ehProdutos(p) { return tipoLojaDe(p) === "produtos"; }
+  function ehRoupas(p) {
+    return ehProdutos(p) && segmentoDe(p).toLowerCase()
+      .normalize("NFD").replace(/[\u0300-\u036f]/g, "") === "roupas";
+  }
+  // Cores/tamanhos do produto: lista limpa, sem repetir, teto igual
+  // ao catálogo/app (30 itens de até 30 caracteres).
+  function opcoesLimpas(arr) {
+    var vistos = {}, out = [];
+    (Array.isArray(arr) ? arr : []).forEach(function (item) {
+      var nome = texto(item).slice(0, 30);
+      if (!nome || vistos[nome.toLowerCase()]) return;
+      vistos[nome.toLowerCase()] = true;
+      if (out.length < 30) out.push(nome);
+    });
+    return out;
+  }
+  // Campo do formulário: "Preto, Branco, Azul" (vírgula ou linha).
+  function opcoesDoTexto(v) {
+    return opcoesLimpas(texto(v).split(/[,\n;]/));
+  }
+  function garantiaLimpa(v) { return texto(v).slice(0, 60); }
+  function cpfDigitos(v) {
+    return String(v == null ? "" : v).replace(/\D/g, "").slice(0, 11);
+  }
+  function cpfFormatado(v) {
+    var d = cpfDigitos(v);
+    return d.length === 11
+      ? d.slice(0, 3) + "." + d.slice(3, 6) + "." + d.slice(6, 9) +
+        "-" + d.slice(9, 11)
+      : "";
+  }
+  // Bobina: nunca CPF completo, só os dois dígitos verificadores.
+  function cpfMascarado(v) {
+    var d = cpfDigitos(v);
+    return d.length === 11 ? "***.***.***-" + d.slice(9, 11) : "";
+  }
   function deveMostrarQuestionario(p) {
     p = p || perfil || {};
     return !tipoLojaDe(p) && !p.questionarioPerfilVisto;
@@ -1380,6 +1466,19 @@ window.CATALOGO_CONFIG = {
       linhas.push("Extra: " + nome + (preco > 0
         ? " (+" + brl(preco) + ")" : " (grátis)"));
     });
+    // Produtos físicos: cor/tamanho escolhidos e garantia do item,
+    // sem duplicar o que o texto do catálogo já traz.
+    var cor = texto(item && item.cor), tamanho = texto(item && item.tamanho);
+    var garantia = garantiaLimpa(item && item.garantia);
+    if (cor && textoBase.indexOf("cor " + cor.toLowerCase()) < 0) {
+      linhas.push("Cor: " + cor);
+    }
+    if (tamanho && textoBase.indexOf("tamanho " + tamanho.toLowerCase()) < 0) {
+      linhas.push("Tamanho: " + tamanho);
+    }
+    if (garantia && textoBase.indexOf(garantia.toLowerCase()) < 0) {
+      linhas.push("Garantia: " + garantia);
+    }
     return linhas;
   }
 
@@ -2212,12 +2311,25 @@ window.CATALOGO_CONFIG = {
     }
     if (!confirm("Excluir comanda?\n\n" + aviso)) return;
     pararSom();
+    // Apaga a comanda e o CPF privado dela (dadosCliente). Se o CPF
+    // falhar, o pedido continua na lista para tentar de novo (a
+    // comanda já apagada responde 404, que deleteDoc trata como ok).
+    var etapa = "comanda";
     deleteDoc("comandas", c.id).then(function () {
+      etapa = "cpf";
+      return deleteDoc("dadosCliente", c.id);
+    }).then(function () {
+      delete cpfCache[c.id];
       comandas = comandas.filter(function (x) { return x.id !== c.id; });
       if (detalheId === c.id) { detalheId = null; formAberto = false; }
       toast("Comanda excluída.");
       render();
     }).catch(function (e) {
+      if (etapa === "cpf") {
+        alert("O pedido foi apagado, mas o CPF do cliente não. " +
+          "Toque em Excluir de novo para concluir a exclusão.");
+        return;
+      }
       if (/PERMISSION_DENIED|insufficient permissions|Sem permissão/i.test((e && e.message) || "")) {
         alert("Não foi possível excluir: sem permissão. Publique as " +
           "regras v2.0 do Firestore e tente de novo — nada foi apagado.");
@@ -2508,7 +2620,11 @@ window.CATALOGO_CONFIG = {
         (num(c.trocoPara) ? " — troco para " + brl(num(c.trocoPara)) : "") + "</td></tr></table>" +
       (c.observacoes ? '<p><strong>Observações:</strong> ' + esc(c.observacoes) + "</p>" : "") +
       '</section><section class="card"><h3>' + (ehRetirada(c) ? "Retirada no local" : "Entrega") + "</h3>" +
-      "<p><strong>" + esc(c.clienteNome || "") + "</strong><br>" + esc(c.clienteTelefone || "") + "</p>" +
+      "<p><strong>" + esc(c.clienteNome || "") + "</strong><br>" + esc(c.clienteTelefone || "") +
+      // CPF (produtos físicos): vem da coleção privada dadosCliente,
+      // buscado abaixo; só a loja dona lê. Motoboy não tem acesso.
+      (ehProdutos() ? '<br><span id="detalhe-cpf">CPF: buscando…</span>' : "") +
+      "</p>" +
       (ehRetirada(c) ? "<p>Cliente retira no balcão informando o código.</p>"
         : "<p>" + esc([c.endereco, c.complemento, c.bairro, c.referencia].filter(Boolean).join(" — ")) + "</p>") +
       (!ehRetirada(c) && c.saiuPorLoja && c.status === "a_caminho"
@@ -2523,6 +2639,27 @@ window.CATALOGO_CONFIG = {
       "</section></div>" +
       (acoes ? '<div class="card"><h3>Ações</h3><div class="row">' + acoes + "</div></div>" : "");
     $("voltar").onclick = function () { detalheId = null; formAberto = false; render(); };
+    if (ehProdutos()) {
+      var mostrarCpf = function (digitos) {
+        var elCpf = $("detalhe-cpf");
+        if (elCpf && detalheId === c.id) {
+          elCpf.textContent = digitos
+            ? "CPF: " + cpfFormatado(digitos)
+            : "CPF: não informado neste pedido.";
+        }
+      };
+      if (Object.prototype.hasOwnProperty.call(cpfCache, c.id)) {
+        mostrarCpf(cpfCache[c.id]);
+      } else {
+        getDoc("dadosCliente", c.id).then(function (doc) {
+          cpfCache[c.id] = doc ? cpfDigitos(doc.clienteCpf) : "";
+          mostrarCpf(cpfCache[c.id]);
+        }).catch(function () {
+          cpfCache[c.id] = "";
+          mostrarCpf("");
+        });
+      }
+    }
     var salvarLoc = $("salvar-localizador");
     if (salvarLoc) salvarLoc.onclick = function () {
       atualizarComanda(c, { localizador: texto($("d-localizador").value) }, "Localizador salvo.");
@@ -2673,6 +2810,11 @@ window.CATALOGO_CONFIG = {
     separador();
     linhas.push("<div><strong>" + esc(c.clienteNome || "Cliente") + "</strong></div>");
     if (texto(c.clienteTelefone)) linhas.push("<div>" + esc(c.clienteTelefone) + "</div>");
+    // CPF na bobina: NUNCA completo (papel circula), só mascarado e
+    // só se já foi carregado no detalhe. Decisão documentada no README.
+    if (cpfMascarado(cpfCache[c.id])) {
+      linhas.push("<div>CPF: " + esc(cpfMascarado(cpfCache[c.id])) + "</div>");
+    }
     if (retirada) {
       linhas.push('<div class="imp-destaque">RETIRADA NO LOCAL</div>');
       linhas.push('<div class="imp-retirada-codigo">' +
@@ -3505,6 +3647,18 @@ window.CATALOGO_CONFIG = {
               : "") +
           '<p class="muted small">' + esc(p.categoria || "Sem categoria") + "</p>" +
           (p.descricao ? "<p>" + esc(p.descricao) + "</p>" : "") +
+          (ehProdutos() && garantiaLimpa(p.garantia)
+            ? '<p class="muted small"><strong>🛡 Garantia: ' +
+              esc(garantiaLimpa(p.garantia)) + "</strong></p>" : "") +
+          (ehRoupas() && (opcoesLimpas(p.cores).length || opcoesLimpas(p.tamanhos).length)
+            ? '<p class="muted small">' +
+              (opcoesLimpas(p.cores).length
+                ? "Cores: " + esc(opcoesLimpas(p.cores).join(", ")) : "") +
+              (opcoesLimpas(p.cores).length && opcoesLimpas(p.tamanhos).length
+                ? " • " : "") +
+              (opcoesLimpas(p.tamanhos).length
+                ? "Tamanhos: " + esc(opcoesLimpas(p.tamanhos).join(", ")) : "") +
+              "</p>" : "") +
           '<p class="status" style="color:' + (p.disponivel === false ? "var(--red)" : "var(--green)") + '">' +
           (p.disponivel === false ? "○ Indisponível" : "● Disponível no catálogo") + "</p></div></div>" +
           '<div class="row" style="margin-top:.7rem"><button class="btn" data-toggle-produto="' + esc(p.id) + '">' +
@@ -3545,6 +3699,23 @@ window.CATALOGO_CONFIG = {
             }).join("") + "</div>"
         : "") +
       campoFoto("p-foto", foto.valor, "Foto do produto") +
+      // Produtos físicos: garantia opcional; roupas: cores/tamanhos
+      // que o cliente escolhe no catálogo (separados por vírgula).
+      (ehProdutos()
+        ? campo("Garantia do produto (opcional)",
+            '<input id="p-garantia" maxlength="60" placeholder="Ex.: 12 meses, 90 dias" value="' +
+            esc(garantiaLimpa(p && p.garantia)) + '">') +
+          '<p class="muted small">Vazio = sem garantia. Aparece no catálogo e no pedido.</p>'
+        : "") +
+      (ehRoupas()
+        ? campo("Cores disponíveis (separadas por vírgula)",
+            '<input id="p-cores" placeholder="Ex.: Preto, Branco, Azul" value="' +
+            esc(opcoesLimpas(p && p.cores).join(", ")) + '">') +
+          campo("Tamanhos disponíveis (separados por vírgula)",
+            '<input id="p-tamanhos" placeholder="Ex.: P, M, G, GG" value="' +
+            esc(opcoesLimpas(p && p.tamanhos).join(", ")) + '">') +
+          '<p class="muted small">O cliente escolhe cor e tamanho no catálogo antes de adicionar. Vazio = sem escolha.</p>'
+        : "") +
       ingredientesProdutoHtml(p) +
       '<div class="card promo-card"><h3>🔥 Promoção do dia</h3>' +
       (p && promocaoEncerrada(p)
@@ -3621,6 +3792,14 @@ window.CATALOGO_CONFIG = {
           ? idsMarcados("data-ing-vai") : idsLimpos(p && p.ingredientesIds),
         extrasIds: ehAlimentacao()
           ? idsMarcados("data-ing-extra") : idsLimpos(p && p.extrasIds),
+        // Garantia/cores/tamanhos: campo visível manda; escondido
+        // (outro tipo/segmento) mantém o que já estava gravado.
+        garantia: ehProdutos()
+          ? garantiaLimpa($("p-garantia").value) : garantiaLimpa(p && p.garantia),
+        cores: ehRoupas()
+          ? opcoesDoTexto($("p-cores").value) : opcoesLimpas(p && p.cores),
+        tamanhos: ehRoupas()
+          ? opcoesDoTexto($("p-tamanhos").value) : opcoesLimpas(p && p.tamanhos),
         disponivel: $("p-disponivel").checked,
         ordem: p ? num(p.ordem) : produtos.reduce(function (m, x) { return Math.max(m, num(x.ordem)); }, 0) + 1,
         createdAtMillis: p ? num(p.createdAtMillis, now) : now, updatedAtMillis: now
@@ -4887,6 +5066,7 @@ window.CATALOGO_CONFIG = {
     var passos = [
       ["produtos", "estabelecimentoId"], ["ingredientes", "estabelecimentoId"],
       ["referencias", "estabelecimentoId"],
+      ["dadosCliente", "estabelecimentoId"],
       ["bairros", "estabelecimentoId"],
       ["comandas", "estabelecimentoId"], ["mensagens", "estabelecimentoId"],
       ["pagamentos", "estabelecimentoId"], ["motoboys", "estabelecimentoId"],
@@ -4919,7 +5099,7 @@ window.CATALOGO_CONFIG = {
       '" é IRREVERSÍVEL e não tem desfazer.</div>' +
       "<p>Serão apagados para sempre: o cadastro da loja e o catálogo " +
       "(o link para de funcionar), produtos, ingredientes, bairros, " +
-      "referências de rua, " +
+      "referências de rua, CPFs dos clientes, " +
       "pedidos/comandas, " +
       "mensagens do chat, pagamentos, motoboys vinculados, endereço do " +
       "catálogo e código de pareamento.</p>" +

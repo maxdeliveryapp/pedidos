@@ -564,6 +564,12 @@ body[data-tema="escuro"] .meu-pedido-retirada-codigo { color: var(--accent); }
   margin: .35rem 0 0; color: var(--accent-dark);
   font-size: .85rem; font-weight: 700;
 }
+.produto-garantia {
+  margin: .35rem 0 0; color: var(--accent-dark);
+  font-size: .85rem; font-weight: 700;
+}
+body[data-tema="escuro"] .produto-garantia { color: var(--accent); }
+.campo-aviso-info { color: var(--muted); font-weight: 500; font-size: .88rem; }
 body[data-tema="escuro"] .produto-personalizavel { color: var(--accent); }
 .qtd-no-carrinho {
   display: block; text-align: center;
@@ -731,6 +737,18 @@ body[data-tema="escuro"] .pers-opcao-preco { color: var(--accent); }
             <input id="f-telefone" name="telefone" type="tel" autocomplete="tel" inputmode="tel"
                    placeholder="(00) 90000-0000" required>
           </div>
+          <!-- CPF: só loja de produtos físicos (app.js mostra/esconde).
+               Vai para registro privado da loja, nunca para o pedido
+               público, WhatsApp ou este navegador. -->
+          <div class="campo" id="campo-cpf" hidden>
+            <label for="f-cpf">CPF *</label>
+            <input id="f-cpf" name="cpf" type="text" autocomplete="off" inputmode="numeric"
+                   placeholder="000.000.000-00" maxlength="14">
+            <p class="campo-aviso campo-aviso-info" id="cpf-aviso">
+              Usado só para identificar seu pedido na loja. Fica guardado
+              de forma privada, só a loja vê.
+            </p>
+          </div>
         </div>
 
         <!-- Seletor entrega/retirada: escondido quando a loja atende
@@ -894,6 +912,21 @@ body[data-tema="escuro"] .pers-opcao-preco { color: var(--accent); }
         <p class="muted pers-ajuda">Marque para adicionar (1 de cada extra por item).</p>
         <div id="pers-extras-lista"></div>
       </div>
+
+      <!-- Cor e tamanho (roupas, produtos físicos): escolha obrigatória
+           do que o lojista cadastrou. Conteúdo montado pelo app.js. -->
+      <div id="pers-cor-wrap" class="pers-secao" hidden>
+        <h3>Cor *</h3>
+        <div id="pers-cor-lista"></div>
+      </div>
+
+      <div id="pers-tamanho-wrap" class="pers-secao" hidden>
+        <h3>Tamanho *</h3>
+        <div id="pers-tamanho-lista"></div>
+      </div>
+
+      <p id="pers-garantia" class="produto-garantia" hidden></p>
+      <p id="pers-variante-aviso" class="campo-aviso" role="alert" hidden></p>
 
       <p id="pers-resumo-preco" class="pers-resumo-preco" aria-live="polite"></p>
       <div class="pers-rodape">
@@ -1106,6 +1139,9 @@ window.CATALOGO_CONFIG = {
   var personalizacaoAtual = null; // estado do modal de personalização
   var promocoesAtivasConhecidas = {}; // ids em promoção na última conferência (p/ detectar vencimento)
   var enviando = false;
+  // Produtos físicos: pedido já criado cuja gravação do CPF falhou.
+  // Tocar em enviar de novo tenta SÓ o CPF, sem criar outro pedido.
+  var pedidoPendenteCpf = null; // {id, pedido}
   var pedidoAtual = null;   // {id, total, formaPagamento, trocoPara, enderecoResumo, itensLinhas, statusAtual, criadoEm}
   var pollTimer = null;
   var whatsappUrl = "";
@@ -1431,6 +1467,14 @@ window.CATALOGO_CONFIG = {
     item = item || {};
     var partes = [];
     if (item.promocao) partes.push("promoção");
+    // Produtos físicos (v1.34): cor/tamanho escolhidos e garantia do
+    // produto entram no texto do item (carrinho, confirmação, Meu
+    // pedido, WhatsApp e comanda leem daqui). CPF nunca entra aqui.
+    var varPartes = [];
+    if (plTexto(item.cor)) varPartes.push("cor " + plTexto(item.cor));
+    if (plTexto(item.tamanho)) varPartes.push("tamanho " + plTexto(item.tamanho));
+    if (varPartes.length) partes.push(varPartes.join(", "));
+    if (plTexto(item.garantia)) partes.push("garantia: " + plTexto(item.garantia));
     var pers = textoPersonalizacao(item.removidos, item.extras);
     if (pers) partes.push(pers);
     return Math.max(0, Math.floor(plNum(item.quantidade))) + "x " +
@@ -1454,6 +1498,154 @@ window.CATALOGO_CONFIG = {
     textoItemPedido: textoItemPedido
   };
   /* PERSONALIZACAO-LOGIC:END */
+
+  /* ============================================================
+     PRODUTOS-FISICOS-LOGIC:START
+     Produtos físicos (v1.34, lógica pura, sem DOM/rede, extraível
+     para teste em Node; mesma regra no catálogo, no painel e no app):
+       - Loja tipoLoja "produtos": checkout pede CPF obrigatório
+         (máscara 000.000.000-00 + dígitos verificadores). O CPF vai
+         para a coleção privada dadosCliente, NUNCA para a comanda
+         (legível por quem tem o id), para o WhatsApp ou para o
+         "Meu pedido" deste navegador.
+       - Garantia opcional por produto (texto curto, ex.: "12 meses";
+         vazio = sem garantia), só em produtos físicos.
+       - Roupas (segmento "roupas"): cores e tamanhos por produto;
+         o cliente escolhe antes de adicionar (obrigatório o que
+         existir); combinações diferentes são linhas separadas.
+     Alimentação não muda: sem CPF, sem garantia, sem cor/tamanho.
+     ============================================================ */
+  function pfTexto(v) {
+    return typeof v === "string" ? v.trim() : "";
+  }
+  function pfSemAcento(v) {
+    return pfTexto(v).toLowerCase()
+      .normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+  }
+  function ehProdutosFisicos(tipoLoja) {
+    return pfSemAcento(tipoLoja) === "produtos";
+  }
+  function ehRoupas(segmento) {
+    return pfSemAcento(segmento) === "roupas";
+  }
+  function cpfDigitos(v) {
+    return String(v == null ? "" : v).replace(/\D/g, "").slice(0, 11);
+  }
+  // CPF válido: 11 dígitos, não todos iguais, dois verificadores certos.
+  function cpfValido(v) {
+    var d = cpfDigitos(v);
+    if (d.length !== 11) return false;
+    if (/^(\d)\1{10}$/.test(d)) return false;
+    for (var t = 9; t <= 10; t++) {
+      var soma = 0;
+      for (var i = 0; i < t; i++) soma += Number(d[i]) * (t + 1 - i);
+      var dig = (soma * 10) % 11;
+      if (dig === 10) dig = 0;
+      if (dig !== Number(d[t])) return false;
+    }
+    return true;
+  }
+  function cpfFormatado(v) {
+    var d = cpfDigitos(v);
+    if (d.length !== 11) return pfTexto(v);
+    return d.slice(0, 3) + "." + d.slice(3, 6) + "." + d.slice(6, 9) +
+      "-" + d.slice(9, 11);
+  }
+  // Máscara progressiva enquanto digita: 123.456.789-09.
+  function cpfMascaraParcial(v) {
+    var d = cpfDigitos(v);
+    if (d.length <= 3) return d;
+    if (d.length <= 6) return d.slice(0, 3) + "." + d.slice(3);
+    if (d.length <= 9) return d.slice(0, 3) + "." + d.slice(3, 6) + "." + d.slice(6);
+    return d.slice(0, 3) + "." + d.slice(3, 6) + "." + d.slice(6, 9) +
+      "-" + d.slice(9);
+  }
+  // Para bobina/documento exposto: só os dois dígitos verificadores.
+  function cpfMascarado(v) {
+    var d = cpfDigitos(v);
+    if (d.length !== 11) return "";
+    return "***.***.***-" + d.slice(9, 11);
+  }
+  // Lista de opções (cores/tamanhos): texto limpo, sem repetir
+  // (ignorando caixa), no máximo 30 itens de até 30 caracteres.
+  function limparOpcoes(lista) {
+    var saida = [];
+    var vistos = {};
+    (Array.isArray(lista) ? lista : []).forEach(function (item) {
+      var nome = pfTexto(item).slice(0, 30);
+      if (!nome) return;
+      var chave = nome.toLowerCase();
+      if (vistos[chave]) return;
+      vistos[chave] = true;
+      if (saida.length < 30) saida.push(nome);
+    });
+    return saida;
+  }
+  function limparGarantia(v) {
+    return pfTexto(v).slice(0, 60);
+  }
+  // Garantia que vale para o cliente: só loja de produtos físicos.
+  function garantiaProduto(produto, tipoLoja) {
+    if (!ehProdutosFisicos(tipoLoja) || !produto) return "";
+    return limparGarantia(produto.garantia);
+  }
+  // Opções de variante que valem: só produtos físicos + roupas.
+  function opcoesVariante(produto, tipoLoja, segmento) {
+    var vazio = { cores: [], tamanhos: [], exigeCor: false,
+      exigeTamanho: false, temVariante: false };
+    if (!produto || !ehProdutosFisicos(tipoLoja) || !ehRoupas(segmento)) {
+      return vazio;
+    }
+    var cores = limparOpcoes(produto.cores);
+    var tamanhos = limparOpcoes(produto.tamanhos);
+    return {
+      cores: cores, tamanhos: tamanhos,
+      exigeCor: cores.length > 0, exigeTamanho: tamanhos.length > 0,
+      temVariante: cores.length > 0 || tamanhos.length > 0
+    };
+  }
+  // Escolha do cliente confere com as opções cadastradas?
+  function varianteValida(produto, tipoLoja, segmento, cor, tamanho) {
+    var op = opcoesVariante(produto, tipoLoja, segmento);
+    cor = pfTexto(cor); tamanho = pfTexto(tamanho);
+    if (op.exigeCor && op.cores.indexOf(cor) < 0) {
+      return { ok: false, erro: "Escolha a cor." };
+    }
+    if (op.exigeTamanho && op.tamanhos.indexOf(tamanho) < 0) {
+      return { ok: false, erro: "Escolha o tamanho." };
+    }
+    return { ok: true, erro: "" };
+  }
+  function textoVariante(cor, tamanho) {
+    var partes = [];
+    if (pfTexto(cor)) partes.push("cor " + pfTexto(cor));
+    if (pfTexto(tamanho)) partes.push("tamanho " + pfTexto(tamanho));
+    return partes.join(", ");
+  }
+  // Chave da linha do carrinho com a variante: sem cor/tamanho a chave
+  // fica igual à de sempre (alimentação e produto simples não mudam).
+  function chaveVariante(chaveBase, cor, tamanho) {
+    cor = pfTexto(cor); tamanho = pfTexto(tamanho);
+    if (!cor && !tamanho) return chaveBase;
+    return chaveBase + "|cor=" + cor + "|tam=" + tamanho;
+  }
+  var ProdutosFisicosLogic = {
+    ehProdutosFisicos: ehProdutosFisicos,
+    ehRoupas: ehRoupas,
+    cpfDigitos: cpfDigitos,
+    cpfValido: cpfValido,
+    cpfFormatado: cpfFormatado,
+    cpfMascaraParcial: cpfMascaraParcial,
+    cpfMascarado: cpfMascarado,
+    limparOpcoes: limparOpcoes,
+    limparGarantia: limparGarantia,
+    garantiaProduto: garantiaProduto,
+    opcoesVariante: opcoesVariante,
+    varianteValida: varianteValida,
+    textoVariante: textoVariante,
+    chaveVariante: chaveVariante
+  };
+  /* PRODUTOS-FISICOS-LOGIC:END */
 
   /* ============================================================
      HORARIO-LOGIC:START
@@ -2132,6 +2324,16 @@ window.CATALOGO_CONFIG = {
     if (params.get("tipo")) {
       loja.tipoLoja = normalizarTipoLoja(params.get("tipo"));
     }
+    // Demonstração de produtos físicos (?demo=1&tipo=produtos): loja de
+    // roupas fictícia, com cor/tamanho e garantia; &segmento=Variedades
+    // mostra garantia sem variante. Checkout pede CPF (aceita o fictício
+    // válido 123.456.789-09) e nada é gravado de verdade.
+    var demoProdutos = ehProdutosFisicos(loja.tipoLoja);
+    if (demoProdutos) {
+      loja.nome = "Loja Vitrine (demonstração)";
+      loja.descricao = "Roupas e acessórios com garantia. Peça e receba em casa!";
+      loja.segmento = texto(params.get("segmento")) || "Roupas";
+    }
     // Ingredientes fictícios: os que vão no alimento e os extras pagos.
     // "Molho trufado" está indisponível de propósito: não deve aparecer.
     ingredientes = [
@@ -2156,6 +2358,14 @@ window.CATALOGO_CONFIG = {
       { id: "d8", nome: "Suco Natural 500ml", descricao: "Laranja, maracujá ou limão, feito na hora.", preco: 12.0, categoria: "Bebidas", fotoUrl: "", ordem: 2 },
       { id: "d9", nome: "Pudim de Leite", descricao: "Fatia do pudim caseiro com calda de caramelo.", preco: 11.9, categoria: "Sobremesas", fotoUrl: "", ordem: 1 }
     ];
+    if (demoProdutos) {
+      produtos = [
+        { id: "p1", nome: "Camiseta Básica", descricao: "Algodão premium, gola careca.", preco: 59.9, categoria: "Roupas", fotoUrl: "", ordem: 1, garantia: "90 dias", cores: ["Preto", "Branco", "Azul"], tamanhos: ["P", "M", "G", "GG"] },
+        { id: "p2", nome: "Tênis de Corrida", descricao: "Solado macio para o dia a dia.", preco: 249.9, categoria: "Calçados", fotoUrl: "", ordem: 1, garantia: "12 meses" },
+        { id: "p3", nome: "Relógio de Pulso", descricao: "Pulseira de couro, resistente à água.", preco: 189.9, categoria: "Acessórios", fotoUrl: "", ordem: 1, garantia: "12 meses" },
+        { id: "p4", nome: "Mochila Urbana", descricao: "Compartimento para notebook de 15 polegadas.", preco: 139.9, categoria: "Acessórios", fotoUrl: "", ordem: 2 }
+      ];
+    }
     bairros = [
       { id: "b1", nome: "Centro", taxa: 5.0, ordem: 1 },
       { id: "b2", nome: "Jardim das Flores", taxa: 7.0, ordem: 2 },
@@ -2314,6 +2524,12 @@ window.CATALOGO_CONFIG = {
               campos.precoBase = vNum(item.precoBase);
               campos.precoUnitario = vNum(item.precoUnitario);
             }
+            // Produtos físicos (v1.34): cor/tamanho escolhidos e a
+            // garantia daquele produto. O CPF NÃO vai na comanda:
+            // ele é gravado à parte, na coleção privada dadosCliente.
+            if (texto(item.cor)) campos.cor = vStr(texto(item.cor));
+            if (texto(item.tamanho)) campos.tamanho = vStr(texto(item.tamanho));
+            if (texto(item.garantia)) campos.garantia = vStr(texto(item.garantia));
             return { mapValue: { fields: campos } };
           })
         }
@@ -2357,6 +2573,46 @@ window.CATALOGO_CONFIG = {
     });
   }
 
+  // CPF do cliente (produtos físicos): documento PRIVADO em
+  // dadosCliente/{comandaId}, legível só pela loja dona e pelo admin
+  // (regras v2.6). A comanda é legível por quem tem o id (rastreio),
+  // por isso o CPF nunca vai nela, nem no WhatsApp, nem no Meu pedido.
+  // Criação com documentId: se já existir, o Firestore responde 409 e
+  // nada é sobrescrito — no retry isso conta como "já gravado", porque
+  // o id só é conhecido depois que a comanda foi criada.
+  function gravarCpfClienteUmaVez(pedidoId, dados) {
+    var agora = Date.now();
+    var fields = {
+      estabelecimentoId: vStr(dados.estabelecimentoId),
+      comandaId: vStr(pedidoId),
+      clienteCpf: vStr(cpfDigitos(dados.clienteCpf)),
+      createdAtMillis: vInt(agora),
+      updatedAtMillis: vInt(agora)
+    };
+    var url = comChave(baseDocs() + "/dadosCliente?documentId=" +
+      encodeURIComponent(pedidoId));
+    return fetch(url, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ fields: fields })
+    }).then(function (resp) {
+      if (resp.ok || resp.status === 409) return true;
+      throw erroHttp(resp);
+    });
+  }
+  // Tenta algumas vezes (rede instável) antes de pedir retry manual.
+  function gravarCpfCliente(pedidoId, dados, tentativa) {
+    tentativa = tentativa || 1;
+    return gravarCpfClienteUmaVez(pedidoId, dados).catch(function (e) {
+      if (tentativa >= 3) throw e;
+      return new Promise(function (resolve) {
+        setTimeout(resolve, 700 * tentativa);
+      }).then(function () {
+        return gravarCpfCliente(pedidoId, dados, tentativa + 1);
+      });
+    });
+  }
+
   /* ---------------- normalização ---------------- */
   function ordenarPorOrdemENome(a, b) {
     var oa = isFinite(a.ordem) ? a.ordem : 9999;
@@ -2382,7 +2638,11 @@ window.CATALOGO_CONFIG = {
         ordem: num(d.ordem, 9999),
         // Ausente = sem personalização (produto antigo).
         ingredientesIds: idsValidos(d.ingredientesIds),
-        extrasIds: idsValidos(d.extrasIds)
+        extrasIds: idsValidos(d.extrasIds),
+        // Produtos físicos (v1.34); ausente = sem garantia/variante.
+        garantia: limparGarantia(d.garantia),
+        cores: limparOpcoes(d.cores),
+        tamanhos: limparOpcoes(d.tamanhos)
       };
     }).sort(ordenarPorOrdemENome);
   }
@@ -2413,6 +2673,21 @@ window.CATALOGO_CONFIG = {
   }
   function produtoPersonalizavel(produto) {
     return temPersonalizacao(personalizacaoDoProduto(produto));
+  }
+
+  // Variante de roupa (produtos físicos + segmento roupas): cores e
+  // tamanhos cadastrados pelo lojista; o cliente escolhe no modal.
+  function varianteDoProduto(produto) {
+    return opcoesVariante(produto, loja && loja.tipoLoja,
+      loja && loja.segmento);
+  }
+  function produtoComVariante(produto) {
+    return varianteDoProduto(produto).temVariante;
+  }
+  // Precisa abrir o modal antes de adicionar (personalização ou
+  // escolha de cor/tamanho)?
+  function produtoEscolhivel(produto) {
+    return produtoPersonalizavel(produto) || produtoComVariante(produto);
   }
 
   function normalizarBairros(docs) {
@@ -2625,10 +2900,14 @@ window.CATALOGO_CONFIG = {
     opcoes = opcoes || {};
     var removidos = opcoes.removidos || [];
     var extras = opcoes.extras || [];
+    var cor = texto(opcoes.cor);
+    var tamanho = texto(opcoes.tamanho);
     var qtd = Math.max(1, Math.min(99, Math.floor(num(opcoes.quantidade, 1))));
-    var chave = chaveCarrinho(produto.id,
+    // Combinações diferentes de cor/tamanho são linhas separadas;
+    // sem variante a chave é a de sempre.
+    var chave = chaveVariante(chaveCarrinho(produto.id,
       removidos.map(function (i) { return i.id; }),
-      extras.map(function (i) { return i.id; }));
+      extras.map(function (i) { return i.id; })), cor, tamanho);
     if (opcoes.chaveEditar && opcoes.chaveEditar !== chave) {
       delete carrinho[opcoes.chaveEditar]; // editar trocou a personalização
     }
@@ -2659,7 +2938,14 @@ window.CATALOGO_CONFIG = {
       removidosIds: removidos.map(function (i) { return i.id; }),
       removidos: removidos.map(function (i) { return i.nome; }),
       extrasIds: extras.map(function (i) { return i.id; }),
-      extras: extrasSnapshot
+      extras: extrasSnapshot,
+      cor: cor,
+      tamanho: tamanho,
+      // Garantia snapshot da hora da compra (editando, mantém a da
+      // linha); só loja de produtos físicos tem garantia.
+      garantia: typeof opcoes.garantia === "string"
+        ? limparGarantia(opcoes.garantia)
+        : garantiaProduto(produto, loja && loja.tipoLoja)
     };
     return carrinho[chave];
   }
@@ -2703,6 +2989,9 @@ window.CATALOGO_CONFIG = {
           return { id: x.id, nome: x.nome, preco: x.preco };
         }),
         personalizado: !!(e.removidos.length || e.extras.length),
+        cor: texto(e.cor),
+        tamanho: texto(e.tamanho),
+        garantia: limparGarantia(e.garantia),
         subtotal: arredondar(e.precoUnitario * e.quantidade)
       };
     }).filter(Boolean).sort(function (a, b) {
@@ -2746,9 +3035,10 @@ window.CATALOGO_CONFIG = {
   function controleQuantidade(produto, aoMudar) {
     var q = qtdNoCarrinho(produto.id);
     var wrap = el("div");
-    // Personalizável: adicionar sempre abre a personalização (cada
-    // combinação vira uma linha; o +/- por linha fica no carrinho).
-    if (produtoPersonalizavel(produto)) {
+    // Personalizável ou com cor/tamanho: adicionar sempre abre o
+    // modal de escolha (cada combinação vira uma linha; o +/- por
+    // linha fica no carrinho).
+    if (produtoEscolhivel(produto)) {
       if (q > 0) {
         wrap.appendChild(el("span", "qtd-no-carrinho",
           q === 1 ? "1 no carrinho" : q + " no carrinho"));
@@ -2757,7 +3047,7 @@ window.CATALOGO_CONFIG = {
         q > 0 ? "Adicionar outro" : "Adicionar");
       btnPers.type = "button";
       btnPers.setAttribute("aria-label",
-        "Personalizar e adicionar " + produto.nome + " ao pedido");
+        "Escolher opções e adicionar " + produto.nome + " ao pedido");
       btnPers.addEventListener("click", function () {
         abrirPersonalizacao(produto, { aoConfirmar: aoMudar });
       });
@@ -2830,6 +3120,18 @@ window.CATALOGO_CONFIG = {
       info.appendChild(el("p", "produto-personalizavel",
         "Personalizável: tire ingredientes e adicione extras"));
     }
+    var garantia = garantiaProduto(produto, loja && loja.tipoLoja);
+    if (garantia) {
+      info.appendChild(el("p", "produto-garantia",
+        "🛡 Garantia: " + garantia));
+    }
+    var variante = varianteDoProduto(produto);
+    if (variante.temVariante) {
+      info.appendChild(el("p", "produto-personalizavel",
+        variante.exigeCor && variante.exigeTamanho
+          ? "Escolha a cor e o tamanho"
+          : variante.exigeCor ? "Escolha a cor" : "Escolha o tamanho"));
+    }
     if (promo) {
       var contagem = el("p", "promocao-contagem",
         "⏰ Termina em " + restanteTexto(produto.promocaoFimMillis) +
@@ -2857,7 +3159,9 @@ window.CATALOGO_CONFIG = {
     var busca = texto($("busca").value).toLowerCase();
     var visiveis = produtos.filter(function (p) {
       if (!busca) return true;
-      return (p.nome + " " + p.descricao + " " + p.categoria).toLowerCase().indexOf(busca) >= 0;
+      return (p.nome + " " + p.descricao + " " + p.categoria + " " +
+        (p.garantia || "") + " " + (p.cores || []).join(" ") + " " +
+        (p.tamanhos || []).join(" ")).toLowerCase().indexOf(busca) >= 0;
     });
 
     // Agrupa por categoria (ordem da categoria = menor "ordem" dos itens dela).
@@ -2985,6 +3289,25 @@ window.CATALOGO_CONFIG = {
     return label;
   }
 
+  // Opção de cor/tamanho (radio): uma escolha por grupo.
+  function opcaoVariante(nomeGrupo, valor, marcado) {
+    var label = el("label", "pers-opcao");
+    var input = document.createElement("input");
+    input.type = "radio";
+    input.name = nomeGrupo;
+    input.value = valor;
+    input.checked = !!marcado;
+    input.addEventListener("change", atualizarPrecoPersonalizacao);
+    label.appendChild(input);
+    label.appendChild(el("span", "pers-opcao-nome", valor));
+    return label;
+  }
+  function varianteSelecionada(nomeGrupo) {
+    var marcado = document.querySelector(
+      'input[name="' + nomeGrupo + '"]:checked');
+    return marcado ? marcado.value : "";
+  }
+
   function selecionadosPersonalizacao(containerId, lista) {
     var marcados = {};
     $(containerId).querySelectorAll("input[type=checkbox]:checked")
@@ -3000,6 +3323,19 @@ window.CATALOGO_CONFIG = {
     var total = arredondar(unitario * atual.quantidade);
     $("pers-qtd").textContent = String(atual.quantidade);
     var somaExtras = arredondar(unitario - atual.precoBase);
+    // Cor/tamanho obrigatórios quando o produto tem opções: sem a
+    // escolha o botão fica desligado e o aviso diz o que falta.
+    var variante = atual.variante || { exigeCor: false, exigeTamanho: false };
+    var faltaCor = variante.exigeCor && !varianteSelecionada("pers-cor");
+    var faltaTamanho = variante.exigeTamanho &&
+      !varianteSelecionada("pers-tamanho");
+    var aviso = $("pers-variante-aviso");
+    aviso.hidden = !(faltaCor || faltaTamanho);
+    aviso.textContent = faltaCor && faltaTamanho
+      ? "Escolha a cor e o tamanho para continuar."
+      : faltaCor ? "Escolha a cor para continuar."
+      : faltaTamanho ? "Escolha o tamanho para continuar." : "";
+    $("pers-adicionar").disabled = faltaCor || faltaTamanho;
     $("pers-resumo-preco").textContent =
       brl(atual.precoBase) + " (item)" +
       (somaExtras > 0 ? " + " + brl(somaExtras) + " (extras)" : "") +
@@ -3013,11 +3349,13 @@ window.CATALOGO_CONFIG = {
   function abrirPersonalizacao(produto, opcoes) {
     opcoes = opcoes || {};
     var resolvida = personalizacaoDoProduto(produto);
-    if (!temPersonalizacao(resolvida)) return;
+    var variante = varianteDoProduto(produto);
+    if (!temPersonalizacao(resolvida) && !variante.temVariante) return;
     var linha = opcoes.linha || null;
     personalizacaoAtual = {
       produto: produto,
       resolvida: resolvida,
+      variante: variante,
       quantidade: linha ? linha.quantidade : 1,
       chaveEditar: linha ? linha.chave : "",
       // Editando: base do snapshot da linha (promoção garantida).
@@ -3056,6 +3394,30 @@ window.CATALOGO_CONFIG = {
         linha && linha.extrasIds.indexOf(ing.id) >= 0));
     });
 
+    // Cor e tamanho (roupas): editando, a escolha da linha já vem
+    // marcada; adicionando, o cliente escolhe (obrigatório).
+    var corWrap = $("pers-cor-wrap");
+    var corLista = $("pers-cor-lista");
+    corLista.innerHTML = "";
+    corWrap.hidden = !variante.exigeCor;
+    variante.cores.forEach(function (cor) {
+      corLista.appendChild(opcaoVariante("pers-cor", cor,
+        linha && linha.cor === cor));
+    });
+    var tamanhoWrap = $("pers-tamanho-wrap");
+    var tamanhoLista = $("pers-tamanho-lista");
+    tamanhoLista.innerHTML = "";
+    tamanhoWrap.hidden = !variante.exigeTamanho;
+    variante.tamanhos.forEach(function (tamanho) {
+      tamanhoLista.appendChild(opcaoVariante("pers-tamanho", tamanho,
+        linha && linha.tamanho === tamanho));
+    });
+    var garantia = linha ? linha.garantia
+      : garantiaProduto(produto, loja && loja.tipoLoja);
+    $("pers-garantia").hidden = !garantia;
+    $("pers-garantia").textContent = garantia
+      ? "🛡 Garantia: " + garantia : "";
+
     $("personalizacao-overlay").hidden = false;
     atualizarPrecoPersonalizacao();
     $("pers-fechar").focus();
@@ -3069,10 +3431,17 @@ window.CATALOGO_CONFIG = {
   function confirmarPersonalizacao() {
     if (!personalizacaoAtual) return;
     var atual = personalizacaoAtual;
+    var cor = varianteSelecionada("pers-cor");
+    var tamanho = varianteSelecionada("pers-tamanho");
+    var conferencia = varianteValida(atual.produto, loja && loja.tipoLoja,
+      loja && loja.segmento, cor, tamanho);
+    if (!conferencia.ok) { atualizarPrecoPersonalizacao(); return; }
     adicionarAoCarrinho(atual.produto, {
       quantidade: atual.quantidade,
       removidos: selecionadosPersonalizacao("pers-remover-lista", atual.resolvida.ingredientes),
       extras: selecionadosPersonalizacao("pers-extras-lista", atual.resolvida.extras),
+      cor: cor,
+      tamanho: tamanho,
       chaveEditar: atual.chaveEditar,
       snapshot: atual.snapshot
     });
@@ -3170,7 +3539,19 @@ window.CATALOGO_CONFIG = {
     atualizarResumo();
   }
 
+  // CPF só aparece (e só é exigido) em loja de produtos físicos.
+  function aplicarCampoCpf() {
+    var produtosFisicos = ehProdutosFisicos(loja && loja.tipoLoja);
+    $("campo-cpf").hidden = !produtosFisicos;
+    if (produtosFisicos) {
+      $("cpf-aviso").textContent = DEMO
+        ? "Demonstração: use um CPF fictício válido, ex.: 123.456.789-09. Nada é gravado."
+        : "Usado só para identificar seu pedido na loja. Fica guardado de forma privada, só a loja vê.";
+    }
+  }
+
   function renderizarCheckout() {
+    aplicarCampoCpf();
     var container = $("checkout-itens");
     container.innerHTML = "";
     var itens = itensDoCarrinho();
@@ -3179,9 +3560,16 @@ window.CATALOGO_CONFIG = {
       var linha = el("div", "checkout-item");
       var info = el("div", "checkout-item-info");
       info.appendChild(el("div", "checkout-item-nome", item.produto.nome));
+      var detalhePartes = [];
+      var varianteTexto = textoVariante(item.cor, item.tamanho);
+      if (varianteTexto) detalhePartes.push(varianteTexto);
+      if (item.garantia) detalhePartes.push("garantia: " + item.garantia);
       if (item.personalizado) {
+        detalhePartes.push(textoPersonalizacao(item.removidos, item.extras));
+      }
+      if (detalhePartes.length) {
         info.appendChild(el("div", "checkout-item-detalhe",
-          textoPersonalizacao(item.removidos, item.extras)));
+          detalhePartes.join("; ")));
       }
       info.appendChild(el("div", "checkout-item-preco",
         brl(item.precoUnitario) + " cada" +
@@ -3195,10 +3583,10 @@ window.CATALOGO_CONFIG = {
           "A promoção terminou, mas o preço promocional ficou garantido neste carrinho."));
       }
       var acoes = el("div", "checkout-item-acoes");
-      if (produtoPersonalizavel(item.produto)) {
+      if (produtoEscolhivel(item.produto)) {
         var btnEditar = el("button", "btn-linha", "Editar");
         btnEditar.type = "button";
-        btnEditar.setAttribute("aria-label", "Editar personalização de " + item.produto.nome);
+        btnEditar.setAttribute("aria-label", "Editar opções de " + item.produto.nome);
         btnEditar.addEventListener("click", function () {
           abrirPersonalizacao(item.produto, {
             linha: item,
@@ -3290,6 +3678,35 @@ window.CATALOGO_CONFIG = {
     marcar("f-telefone", !telOk);
     if (!telOk) erros.push("Informe um telefone/WhatsApp válido com DDD (ex.: (11) 90000-0000).");
 
+    // Produtos físicos: CPF obrigatório e válido (entrega e retirada).
+    // Alimentação não pede CPF. O CPF vai só para a coleção privada
+    // dadosCliente — nunca para a comanda, WhatsApp ou Meu pedido.
+    var produtosFisicos = ehProdutosFisicos(loja && loja.tipoLoja);
+    var clienteCpf = produtosFisicos ? cpfDigitos($("f-cpf").value) : "";
+    if (produtosFisicos) {
+      var cpfOk = cpfValido(clienteCpf);
+      marcar("f-cpf", !cpfOk);
+      if (!cpfOk) {
+        erros.push(cpfDigitos($("f-cpf").value).length === 0
+          ? "Informe seu CPF para concluir o pedido."
+          : "CPF inválido. Confira os números e tente de novo.");
+      }
+    }
+    // Roupa sem cor/tamanho escolhido não fecha (defesa: o modal já
+    // exige, mas a linha pode ter ficado sem escolha).
+    itensDoCarrinho().forEach(function (item) {
+      var conferencia = varianteValida(item.produto, loja && loja.tipoLoja,
+        loja && loja.segmento, item.cor, item.tamanho);
+      if (!conferencia.ok) {
+        erros.push("Escolha " +
+          (varianteDoProduto(item.produto).exigeCor &&
+           varianteDoProduto(item.produto).exigeTamanho
+            ? "a cor e o tamanho" : conferencia.erro === "Escolha a cor."
+              ? "a cor" : "o tamanho") +
+          " de " + item.produto.nome + " (botão Editar no item).");
+      }
+    });
+
     var retirada = tipoEntregaSelecionado() === "retirada";
     var endereco = retirada ? "" : texto($("f-endereco").value);
     marcar("f-endereco", !retirada && endereco.length < 5);
@@ -3343,6 +3760,9 @@ window.CATALOGO_CONFIG = {
         quantidade: i.quantidade,
         nome: i.produto.nome,
         promocao: i.promocao,
+        cor: i.cor,
+        tamanho: i.tamanho,
+        garantia: i.garantia,
         removidos: i.removidos,
         extras: i.extras,
         subtotal: i.subtotal
@@ -3383,6 +3803,9 @@ window.CATALOGO_CONFIG = {
           detalhe.precoBase = i.precoBase;
           detalhe.precoUnitario = i.precoUnitario;
         }
+        if (i.cor) detalhe.cor = i.cor;
+        if (i.tamanho) detalhe.tamanho = i.tamanho;
+        if (i.garantia) detalhe.garantia = i.garantia;
         return detalhe;
       }),
       subtotal: subtotal,
@@ -3392,8 +3815,58 @@ window.CATALOGO_CONFIG = {
       trocoPara: trocoPara,
       observacoes: texto($("f-observacoes").value),
       tipoEntrega: retirada ? "retirada" : "entrega",
-      codigoRetirada: retirada ? gerarCodigoRetirada() : ""
+      codigoRetirada: retirada ? gerarCodigoRetirada() : "",
+      // Uso interno do envio (coleção privada dadosCliente). Não é
+      // gravado na comanda, nem no WhatsApp, nem no Meu pedido.
+      clienteCpf: clienteCpf
     };
+  }
+
+  // Referência local (Meu pedido): id/código/itens/total/status.
+  // NUNCA guarda nome, telefone, endereço ou CPF neste navegador.
+  function salvarReferenciaLocal(pedidoId, dados, criadoEm) {
+    salvarPedidoLocal({
+      id: pedidoId,
+      codigo: codigoPedidoNumerico(pedidoId),
+      criadoEm: criadoEm,
+      tipoEntrega: dados.tipoEntrega,
+      codigoRetirada: dados.codigoRetirada,
+      lojaNome: loja ? loja.nome : "",
+      lojaSlug: slugChavePedidos(),
+      total: dados.total,
+      itens: dados.itens.split("\n"),
+      status: "aceito",
+      atualizadoEm: criadoEm
+    });
+  }
+
+  function concluirEnvioPedido(pedidoId, dados) {
+    var criadoEm = Date.now();
+    pedidoPendenteCpf = null;
+    pedidoAtual = {
+      id: pedidoId,
+      criadoEm: criadoEm,
+      statusAtual: "aceito",
+      motoboyNome: "",
+      saiuPorLoja: false,
+      total: dados.total,
+      formaPagamento: dados.formaPagamento,
+      trocoPara: dados.trocoPara,
+      tipoEntrega: dados.tipoEntrega,
+      codigoRetirada: dados.codigoRetirada,
+      enderecoResumo: dados.tipoEntrega === "retirada"
+        ? "Retirada no local" + (loja && loja.endereco ? " — " + loja.endereco : "")
+        : dados.endereco + " — " + dados.bairro +
+          (dados.complemento ? " (" + dados.complemento + ")" : ""),
+      itensLinhas: dados.itens.split("\n"),
+      dados: dados
+    };
+    // Guarda a referência neste navegador/loja: fechar e reabrir o
+    // catálogo mantém o pedido na aba "Meu pedido" (sem login).
+    salvarReferenciaLocal(pedidoId, dados, criadoEm);
+    carrinho = {};
+    renderizarProdutos();
+    mostrarConfirmacao();
   }
 
   function enviarPedido(ev) {
@@ -3407,8 +3880,40 @@ window.CATALOGO_CONFIG = {
     enviando = true;
     var btn = $("btn-enviar");
     btn.disabled = true;
-    btn.textContent = "Enviando pedido…";
 
+    function terminar() {
+      enviando = false;
+      btn.disabled = false;
+      btn.textContent = "Enviar pedido";
+    }
+    function erroCpf(pedidoId, dadosPedido) {
+      // A comanda JÁ existe; só o CPF não gravou. Guardar o pedido
+      // pendente: tocar em Enviar de novo tenta só o CPF, sem criar
+      // outro pedido (o carrinho continua como está).
+      pedidoPendenteCpf = { id: pedidoId, dados: dadosPedido };
+      mostrarErroCheckout("Seu pedido foi recebido (código " +
+        codigoPedidoNumerico(pedidoId) + "), mas não conseguimos " +
+        "registrar seu CPF agora. Confira o CPF e toque em " +
+        "\"Enviar pedido\" de novo — não será criado outro pedido.");
+    }
+
+    // Retry do CPF: pedido já criado, tenta só gravar o CPF (com o
+    // CPF conferido agora no campo) e conclui com o pedido original.
+    if (pedidoPendenteCpf && !DEMO) {
+      var pendente = pedidoPendenteCpf;
+      btn.textContent = "Registrando CPF…";
+      gravarCpfCliente(pendente.id, {
+        estabelecimentoId: pendente.dados.estabelecimentoId,
+        clienteCpf: dados.clienteCpf
+      }).then(function () {
+        concluirEnvioPedido(pendente.id, pendente.dados);
+      }).catch(function () {
+        erroCpf(pendente.id, pendente.dados);
+      }).then(terminar);
+      return;
+    }
+
+    btn.textContent = "Enviando pedido…";
     var promessa = DEMO
       ? new Promise(function (resolve) {
           setTimeout(function () {
@@ -3418,43 +3923,22 @@ window.CATALOGO_CONFIG = {
       : criarComanda(dados);
 
     promessa.then(function (pedidoId) {
-      var criadoEm = Date.now();
-      pedidoAtual = {
-        id: pedidoId,
-        criadoEm: criadoEm,
-        statusAtual: "aceito",
-        motoboyNome: "",
-        saiuPorLoja: false,
-        total: dados.total,
-        formaPagamento: dados.formaPagamento,
-        trocoPara: dados.trocoPara,
-        tipoEntrega: dados.tipoEntrega,
-        codigoRetirada: dados.codigoRetirada,
-        enderecoResumo: dados.tipoEntrega === "retirada"
-          ? "Retirada no local" + (loja && loja.endereco ? " — " + loja.endereco : "")
-          : dados.endereco + " — " + dados.bairro +
-            (dados.complemento ? " (" + dados.complemento + ")" : ""),
-        itensLinhas: dados.itens.split("\n"),
-        dados: dados
-      };
-      // Guarda a referência neste navegador/loja: fechar e reabrir o
-      // catálogo mantém o pedido na aba "Meu pedido" (sem login).
-      salvarPedidoLocal({
-        id: pedidoId,
-        codigo: codigoPedidoNumerico(pedidoId),
-        criadoEm: criadoEm,
-        tipoEntrega: dados.tipoEntrega,
-        codigoRetirada: dados.codigoRetirada,
-        lojaNome: loja ? loja.nome : "",
-        lojaSlug: slugChavePedidos(),
-        total: dados.total,
-        itens: dados.itens.split("\n"),
-        status: "aceito",
-        atualizadoEm: criadoEm
-      });
-      carrinho = {};
-      renderizarProdutos();
-      mostrarConfirmacao();
+      // Produtos físicos: a comanda nasce primeiro (o CPF privado é
+      // vinculado a ela) e a referência local é salva já, para não
+      // perder o pedido se a página fechar. Se o CPF falhar mesmo
+      // com as tentativas automáticas, o cliente tenta de novo sem
+      // duplicar o pedido. Risco residual honesto: se ele abandonar
+      // a página nesse ponto, a loja fica com o pedido sem CPF.
+      if (!DEMO && ehProdutosFisicos(loja && loja.tipoLoja)) {
+        salvarReferenciaLocal(pedidoId, dados, Date.now());
+        btn.textContent = "Registrando CPF…";
+        return gravarCpfCliente(pedidoId, dados).then(function () {
+          concluirEnvioPedido(pedidoId, dados);
+        }).catch(function () {
+          erroCpf(pedidoId, dados);
+        });
+      }
+      concluirEnvioPedido(pedidoId, dados);
     }).catch(function (e) {
       var msg = "Não foi possível enviar o pedido agora. Confira sua internet e tente de novo.";
       if (e && (e.status === 401 || e.status === 403)) {
@@ -3462,11 +3946,7 @@ window.CATALOGO_CONFIG = {
           (loja.telefone ? " pelo telefone " + loja.telefone : "") + ".";
       }
       mostrarErroCheckout(msg);
-    }).then(function () {
-      enviando = false;
-      btn.disabled = false;
-      btn.textContent = "Enviar pedido";
-    });
+    }).then(terminar);
   }
 
   /* ---------------- confirmação / acompanhamento ---------------- */
@@ -3787,6 +4267,9 @@ window.CATALOGO_CONFIG = {
     });
     $("f-telefone").addEventListener("input", function (ev) {
       ev.target.value = mascararTelefone(ev.target.value);
+    });
+    $("f-cpf").addEventListener("input", function (ev) {
+      ev.target.value = cpfMascaraParcial(ev.target.value);
     });
     $("form-pedido").addEventListener("submit", enviarPedido);
     $("btn-copiar-pix").addEventListener("click", copiarPix);
