@@ -867,7 +867,7 @@ window.CATALOGO_CONFIG = {
   var demoStatusIdx = 0;
 
   var STATUS_ROTULOS = {
-    novo: "Pedido recebido",
+    novo: "Pedido aceito", // legado: aceite é automático (v2.0)
     aguardando: "Recebido",
     aceito: "Pedido aceito",
     em_preparo: "Em preparo",
@@ -883,11 +883,11 @@ window.CATALOGO_CONFIG = {
   };
   // passo (1..6) da barrinha de progresso para cada status
   var STATUS_PASSO = {
-    novo: 1, aguardando: 1, aceito: 2, em_preparo: 3, pronto: 4,
+    novo: 2, aguardando: 1, aceito: 2, em_preparo: 3, pronto: 4,
     enviado_motoboy: 5, aceita: 5, a_caminho: 5, entregue: 6
   };
-  var DEMO_SEQUENCIA = ["novo", "aceito", "em_preparo", "pronto", "enviado_motoboy", "a_caminho", "entregue"];
-  var DEMO_SEQUENCIA_RETIRADA = ["novo", "aceito", "em_preparo", "pronto", "entregue"];
+  var DEMO_SEQUENCIA = ["aceito", "em_preparo", "pronto", "enviado_motoboy", "a_caminho", "entregue"];
+  var DEMO_SEQUENCIA_RETIRADA = ["aceito", "em_preparo", "pronto", "entregue"];
 
   /* ---------------- dados de demonstração ---------------- */
   function dadosDemo() {
@@ -1072,17 +1072,20 @@ window.CATALOGO_CONFIG = {
       formaPagamento: vStr(dados.formaPagamento),
       trocoPara: vNum(dados.trocoPara),
       observacoes: vStr(dados.observacoes),
-      status: vStr("novo"),
+      status: vStr("aceito"), // aceite automático: já nasce aceito
       origem: vStr("catalogo"),
       createdAtMillis: vInt(agora),
       updatedAtMillis: vInt(agora),
-      acceptedAtMillis: vInt(0),
+      acceptedAtMillis: vInt(agora),
       deliveredAtMillis: vInt(0),
       createdBy: vStr("catalogo")
     };
-    // Só a retirada manda os campos novos: pedido de entrega continua
-    // idêntico ao de antes e funciona mesmo nas regras antigas. A
-    // retirada exige as regras v1.7 publicadas.
+    // Aceite automático: o pedido já nasce "aceito" (acceptedAtMillis
+    // = criação). Isso exige as regras v2.0 publicadas ANTES deste
+    // catálogo; nas regras antigas o pedido seria recusado. As regras
+    // v2.0 ainda aceitam "novo" de catálogo antigo na transição.
+    // Só a retirada manda os campos novos de tipo/código; a retirada
+    // exige as regras v1.7 publicadas.
     if (dados.tipoEntrega === "retirada") {
       fields.tipoEntrega = vStr("retirada");
       fields.codigoRetirada = vStr(dados.codigoRetirada);
@@ -1945,7 +1948,7 @@ window.CATALOGO_CONFIG = {
     }
 
     mostrarView("view-confirmacao");
-    mostrarStatus("novo", "");
+    mostrarStatus("aceito", "");
     prepararWhatsappLoja();
 
     if (DEMO) {
@@ -1976,7 +1979,7 @@ window.CATALOGO_CONFIG = {
     if (!pedidoAtual || DEMO) return;
     buscarDocumento("comandas/" + pedidoAtual.id).then(function (doc) {
       if (!doc) return;
-      var status = texto(doc.status) || "novo";
+      var status = texto(doc.status) || "aceito";
       if (texto(doc.tipoEntrega) === "retirada") {
         pedidoAtual.tipoEntrega = "retirada";
         if (/^[0-9]{4}$/.test(texto(doc.codigoRetirada))) {

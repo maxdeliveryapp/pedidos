@@ -212,7 +212,7 @@ window.CATALOGO_CONFIG = {
   var perfil = null;       // documento estabelecimentos/{uid}
   var comandas = [], produtos = [], bairros = [], motoboys = [], mensagens = [];
   var planosVenda = [], sistemaConfig = {}, isAdmin = false, adminLojas = null;
-  var view = "pedidos", filtroPedidos = "novos", detalheId = null, chatMotoboyId = null;
+  var view = "pedidos", filtroPedidos = "aceitos", detalheId = null, chatMotoboyId = null;
   var buscaPedidos = "";
   var formAberto = false;  // formulário na tela: polling não re-renderiza
   var primeiraCarga = true, alertados = carregarAlertados();
@@ -511,13 +511,14 @@ window.CATALOGO_CONFIG = {
         bairro: "Centro", origem: "catalogo", itens: "", itensDetalhe: [],
         subtotal: 0, valorPedido: 0, taxaEntrega: 4, total: 0,
         formaPagamento: "Pix", trocoPara: 0, observacoes: "", localizador: "",
-        tipoEntrega: "entrega", codigoRetirada: "", status: "novo",
+        tipoEntrega: "entrega", codigoRetirada: "", status: "aceito",
         createdAtMillis: now - 1800000, updatedAtMillis: now - 1800000,
         acceptedAtMillis: 0, deliveredAtMillis: 0, createdBy: "catalogo"
       }, campos || {});
     }
     comanda("demo-pedido-novo", {
-      clienteNome: "Cliente do Catálogo (demonstração)", status: "novo",
+      clienteNome: "Cliente do Catálogo (demonstração)", status: "aceito",
+      acceptedAtMillis: now - 1800000,
       itensDetalhe: [
         { produtoId: "demo-prod-2", nome: "Lanche exemplo", quantidade: 2,
           precoUnitario: 17.9, subtotal: 35.8, promocao: true, precoOriginal: 21 },
@@ -1035,8 +1036,12 @@ window.CATALOGO_CONFIG = {
       isAdmin = !!r[7];
       mensagens = r[8].sort(function (a, b) { return num(a.createdAtMillis) - num(b.createdAtMillis); });
       if (perfil && !perfil.codigoPareamento) perfil.codigoPareamento = session.codigoPareamento;
+      // Aceite automático: alerta para pedido do catálogo recém-chegado
+      // (já "aceito", ou "novo" de catálogo antigo), uma vez só.
       var novos = comandas.filter(function (c) {
-        return c.status === "novo" && !alertados.has(c.id);
+        return c.origem === "catalogo" &&
+          ["novo", "aceito", "em_preparo", "pronto"].indexOf(c.status) >= 0 &&
+          !alertados.has(c.id);
       });
       novos.forEach(function (c) { alertados.add(c.id); });
       if (novos.length) salvarAlertados();
@@ -1063,7 +1068,9 @@ window.CATALOGO_CONFIG = {
   function render() {
     if (!session) return renderAuth("entrar");
     formAberto = false;
-    var novos = comandas.filter(function (c) { return c.status === "novo"; }).length;
+    var novos = comandas.filter(function (c) {
+      return c.status === "novo" || c.status === "aceito";
+    }).length;
     var chat = naoLidas(null);
     var abas = [
       ["pedidos", "Pedidos", novos], ["produtos", "Produtos", 0],
@@ -1117,7 +1124,7 @@ window.CATALOGO_CONFIG = {
     if (ehRetirada(c) && s === "entregue") return "Retirado";
     // Loja despachou sem motoboy (saiuPorLoja): deixa claro na lista/detalhe.
     if (s === "a_caminho" && c && c.saiuPorLoja) return "Saiu para entrega (sem motoboy)";
-    return { novo: "Novo pedido", aceito: "Aceito", em_preparo: "Em preparo",
+    return { novo: "Aceito", aceito: "Aceito", // "novo" legado = aceito automático em_preparo: "Em preparo",
       pronto: "Pronto", enviado_motoboy: "Enviado ao motoboy", aguardando: "Aguardando motoboy",
       aceita: "Aceita pelo motoboy", a_caminho: "A caminho", entregue: "Entregue",
       cancelada: "Cancelada" }[s] || s || "";
@@ -1175,7 +1182,7 @@ window.CATALOGO_CONFIG = {
   /* ---------------- pedidos ---------------- */
   function renderPedidos() {
     if (detalheId) return renderDetalhePedido();
-    var filtros = [["novos", "Novos"], ["andamento", "Em andamento"],
+    var filtros = [["aceitos", "Aceitos"], ["andamento", "Em andamento"],
       ["motoboy", "Com o motoboy"], ["finalizados", "Finalizados"], ["todos", "Todos"]];
     var lista = comandas.filter(function (c) {
       if (buscaPedidos) {
@@ -1185,9 +1192,9 @@ window.CATALOGO_CONFIG = {
           texto(c.clienteNome).toLowerCase().indexOf(q) >= 0 ||
           texto(c.clienteTelefone).indexOf(q) >= 0;
       }
-      if (filtroPedidos === "novos") return c.status === "novo";
+      if (filtroPedidos === "aceitos") return c.status === "novo" || c.status === "aceito";
       // Saiu pela loja (sem motoboy) continua "em andamento", não "com o motoboy".
-      if (filtroPedidos === "andamento") return ["aceito", "em_preparo", "pronto"].indexOf(c.status) >= 0 ||
+      if (filtroPedidos === "andamento") return ["em_preparo", "pronto"].indexOf(c.status) >= 0 ||
         (c.status === "a_caminho" && !!c.saiuPorLoja);
       if (filtroPedidos === "motoboy") return !ehRetirada(c) && !c.saiuPorLoja &&
         ["enviado_motoboy", "aguardando", "aceita", "a_caminho"].indexOf(c.status) >= 0;
@@ -1216,7 +1223,10 @@ window.CATALOGO_CONFIG = {
           esc(c.origem === "catalogo" ? "Catálogo online" : "Manual") +
           (!ehRetirada(c) && c.bairro ? " • " + esc(c.bairro) : "") + "</p>" +
           '<p style="white-space:pre-line">' + esc(itensTexto(c)) + "</p>" +
-          '<button class="btn btn-bloco" data-abrir="' + esc(c.id) + '">Abrir pedido</button></article>';
+          '<div class="row"><button class="btn" data-abrir="' + esc(c.id) +
+          '" style="flex:1">Abrir pedido</button>' +
+          '<button class="btn btn-vermelho" data-excluir="' + esc(c.id) +
+          '">Excluir</button></div></article>';
       }).join("") + "</div>"
       : '<div class="card"><p class="muted">Nenhum pedido nesta lista.</p></div>');
     ligarBotaoLojaAberta();
@@ -1226,6 +1236,12 @@ window.CATALOGO_CONFIG = {
     });
     document.querySelectorAll("[data-abrir]").forEach(function (b) {
       b.onclick = function () { pararSom(); detalheId = b.getAttribute("data-abrir"); render(); };
+    });
+    document.querySelectorAll("[data-excluir]").forEach(function (b) {
+      b.onclick = function () {
+        var c = comandas.find(function (x) { return x.id === b.getAttribute("data-excluir"); });
+        if (c) excluirComanda(c);
+      };
     });
     $("nova-comanda").onclick = renderNovaComanda;
     $("btn-busca-pedidos").onclick = function () {
@@ -1244,6 +1260,38 @@ window.CATALOGO_CONFIG = {
       if (msg) toast(msg);
       render();
     }).catch(function (e) { alert(erroAmigavel(e)); });
+  }
+  // Excluir comanda de verdade (diferente de cancelar): apaga o
+  // documento, em qualquer estado. Exige as regras v2.0 publicadas
+  // (loja dona apaga a própria comanda); sem elas, erro de permissão
+  // e nada é apagado. Sempre confirma antes — sem "desfazer".
+  function excluirComanda(c) {
+    var aviso = "O pedido " + codigoPedidoNumerico(c.id) + " de " +
+      (c.clienteNome || "cliente") + " (" + statusLabel(c.status, c) +
+      ") será APAGADO de verdade.\n\nIsso é diferente de cancelar: " +
+      "não dá para desfazer e o pedido some da lista e do histórico.";
+    if (comMotoboy(c)) {
+      aviso += "\n\nEle está com o motoboy: a comanda sai do aplicativo " +
+        "dele e a taxa não conta nos ganhos dele.";
+    } else if (c.status === "entregue" && !ehRetirada(c)) {
+      aviso += "\n\nComo já foi entregue, o histórico e os ganhos " +
+        "dessa entrega também somem.";
+    }
+    if (!confirm("Excluir comanda?\n\n" + aviso)) return;
+    pararSom();
+    deleteDoc("comandas", c.id).then(function () {
+      comandas = comandas.filter(function (x) { return x.id !== c.id; });
+      if (detalheId === c.id) { detalheId = null; formAberto = false; }
+      toast("Comanda excluída.");
+      render();
+    }).catch(function (e) {
+      if (/PERMISSION_DENIED|insufficient permissions|Sem permissão/i.test((e && e.message) || "")) {
+        alert("Não foi possível excluir: sem permissão. Publique as " +
+          "regras v2.0 do Firestore e tente de novo — nada foi apagado.");
+      } else {
+        alert(erroAmigavel(e));
+      }
+    });
   }
   function escolherMotoboy() {
     var vinculados = motoboys.filter(function (m) { return m.vinculado !== false; });
@@ -1297,8 +1345,8 @@ window.CATALOGO_CONFIG = {
     formAberto = true;
     var terminal = ["entregue", "cancelada"].indexOf(c.status) >= 0;
     var acoes = "";
-    if (c.status === "novo") acoes += '<button class="btn btn-verde" data-acao="aceitar">Aceitar pedido</button>';
-    if (c.status === "aceito") acoes += '<button class="btn btn-laranja" data-acao="preparo">Começar preparo</button>';
+    // Aceite automático: sem botão Aceitar; "novo" antigo = aceito.
+    if (c.status === "novo" || c.status === "aceito") acoes += '<button class="btn btn-laranja" data-acao="preparo">Começar preparo</button>';
     if (c.status === "em_preparo") acoes += '<button class="btn btn-verde" data-acao="pronto">Marcar pronto</button>';
     if (c.status === "pronto" && ehRetirada(c)) {
       acoes += '<button class="btn btn-verde" data-acao="retirar">Concluir retirada (código ' +
@@ -1310,6 +1358,7 @@ window.CATALOGO_CONFIG = {
     // Imprimir vale para qualquer estado/tipo, inclusive finalizado.
     acoes += '<button class="btn" data-acao="imprimir">Imprimir comanda</button>';
     if (!terminal) acoes += '<button class="btn btn-vermelho" data-acao="cancelar">Cancelar pedido</button>';
+    acoes += '<button class="btn btn-vermelho" data-acao="excluir">Excluir comanda</button>';
     $("main").innerHTML = titulo("Pedido de " + (c.clienteNome || "cliente"),
         "Pedido " + codigoPedidoNumerico(c.id) + " • " +
         statusLabel(c.status, c) + " • " + horaLabel(num(c.createdAtMillis))) +
@@ -1356,6 +1405,9 @@ window.CATALOGO_CONFIG = {
           // Imprime com o localizador como está na tela, mesmo sem salvar.
           return escolherLarguraBobina(Object.assign({}, c, { localizador: loc }));
         }
+        if (acao === "excluir") {
+          return excluirComanda(c);
+        }
         if (acao === "cancelar") {
           if (!confirm("Cancelar este pedido?")) return;
           pararSom();
@@ -1382,16 +1434,21 @@ window.CATALOGO_CONFIG = {
           return atualizarComanda(c, { status: "entregue", deliveredAtMillis: Date.now() },
             "Retirada concluída.");
         }
-        if (bloquearSePlano()) return;
-        if (acao === "aceitar") {
+        if (acao === "preparo") {
+          // Aceite automático: preparo não é despachar; plano vencido
+          // não bloqueia começar o preparo de pedido já aceito.
           pararSom();
-          atualizarComanda(c, { status: "aceito", acceptedAtMillis: Date.now(), localizador: loc }, "Pedido aceito.");
-        } else if (acao === "preparo") {
-          atualizarComanda(c, { status: "em_preparo", localizador: loc }, "Em preparo.");
+          atualizarComanda(c, { status: "em_preparo",
+            acceptedAtMillis: num(c.acceptedAtMillis) || num(c.createdAtMillis) || Date.now(),
+            localizador: loc }, "Em preparo.");
         } else if (acao === "pronto") {
           atualizarComanda(c, { status: "pronto", localizador: loc },
             ehRetirada(c) ? "Pronto para retirar. Código: " + (c.codigoRetirada || "")
               : "Pedido pronto.");
+        } else if (bloquearSePlano()) {
+          // Despachar (enviar ao motoboy / saiu para entrega) e comanda
+          // manual seguem bloqueados com plano vencido/suspenso.
+          return;
         } else if (acao === "enviar") {
           escolherMotoboy().then(function (m) {
             if (!m) return;
@@ -1701,11 +1758,11 @@ window.CATALOGO_CONFIG = {
           tipoEntrega: retirada ? "retirada" : "entrega", codigoRetirada: codigo,
           status: retirada ? "aceito" : "enviado_motoboy",
           createdAtMillis: now, updatedAtMillis: now,
-          acceptedAtMillis: retirada ? now : 0, deliveredAtMillis: 0, createdBy: session.uid
+          acceptedAtMillis: now, deliveredAtMillis: 0, createdBy: session.uid
         }).then(function () {
           formAberto = false;
           if (retirada) {
-            filtroPedidos = "andamento";
+            filtroPedidos = "aceitos";
             alert("Código de retirada: " + codigo +
               "\nInforme este código ao cliente. Ele deve dizê-lo no balcão para retirar o pedido.");
           } else {
