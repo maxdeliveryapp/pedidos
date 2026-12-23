@@ -124,6 +124,38 @@ td,th{padding:.45rem .3rem;border-bottom:1px solid #223145;text-align:left;verti
 .promo-contagem{color:var(--orange);font-weight:800;margin:.2rem 0}
 .promo-card{border-color:var(--orange)}
 
+/* janela de bairros da comanda manual: nome + taxa, com busca se muitos */
+.bairro-escolhido{display:flex;justify-content:space-between;align-items:center;gap:.6rem;width:100%;text-align:left;background:var(--card);color:var(--text);border:1px solid #2b3a4a;border-radius:12px;padding:.8rem .9rem;min-height:50px;font-weight:800}
+.bairro-escolhido .trocar{color:var(--teal);white-space:nowrap}
+.lista-bairros{max-height:50vh;overflow:auto;display:flex;flex-direction:column;gap:.45rem;margin-top:.6rem}
+.bairro-opcao{display:flex;justify-content:space-between;align-items:center;gap:.8rem;width:100%;text-align:left}
+.bairro-opcao .taxa{color:var(--green);font-weight:900;white-space:nowrap}
+.total-manual{font-size:1.15rem;font-weight:900;margin:.8rem 0}
+.total-manual .valor{color:var(--green)}
+
+/* imprimir comanda: área só de impressão, bobina 58/80mm */
+#area-impressao{display:none}
+@media print{
+  body>*:not(#area-impressao){display:none!important}
+  body{background:#fff!important}
+  #area-impressao{display:block;color:#000;background:#fff;
+    font-family:"Courier New",Courier,monospace;line-height:1.35;
+    overflow-wrap:anywhere}
+  #area-impressao.bobina-58{width:58mm;padding:2mm;font-size:11px}
+  #area-impressao.bobina-80{width:80mm;padding:3mm;font-size:13px}
+  #area-impressao .imp-loja{text-align:center;font-weight:bold;font-size:1.25em}
+  #area-impressao .imp-centro{text-align:center}
+  #area-impressao .imp-codigo{font-weight:bold;font-size:1.3em}
+  #area-impressao .imp-sep{border-top:1px dashed #000;margin:.45em 0}
+  #area-impressao .imp-linha{display:flex;justify-content:space-between;gap:1em}
+  #area-impressao .imp-linha>span:last-child{white-space:nowrap}
+  #area-impressao .imp-sub{padding-left:1.2em;font-size:.92em}
+  #area-impressao .imp-total{font-weight:bold;font-size:1.25em}
+  #area-impressao .imp-destaque{font-weight:bold;text-align:center;font-size:1.15em;margin:.3em 0}
+  #area-impressao .imp-retirada-codigo{font-weight:bold;text-align:center;font-size:2.6em;letter-spacing:.18em;line-height:1.1}
+  #area-impressao .imp-itens-texto{white-space:pre-line}
+}
+
 </style>
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Crect width='100' height='100' rx='22' fill='%2300c2a8'/%3E%3Ctext x='50' y='68' font-size='54' text-anchor='middle' fill='%230b0f14' font-family='sans-serif' font-weight='bold'%3EM%3C/text%3E%3C/svg%3E">
 </head>
@@ -157,7 +189,10 @@ window.CATALOGO_CONFIG = {
    Renovação com Pix chama o servidor de pagamentos (Cloudflare Worker)
    cadastrado em config/sistema. Nenhum segredo neste arquivo: só a chave
    pública web do Firebase (identifica o projeto; quem protege são as
-   regras do Firestore). A sessão fica no localStorage deste navegador. */
+   regras do Firestore). A sessão fica no localStorage deste navegador.
+   Demonstração: abrir com ?demo=1 usa dados fictícios locais (sem rede,
+   sem salvar sessão) para testar pedidos, impressão, comanda manual e
+   o Admin (inclusive excluir loja fictícia). */
 (function () {
   "use strict";
 
@@ -167,6 +202,11 @@ window.CATALOGO_CONFIG = {
   var ALERTED_KEY = "maxdelivery_painel_alertados";
   var DIA = 86400000;
   var TRIAL_DIAS = 30; // teste grátis de loja nova (v1.17)
+  var DEMO = false;
+  try {
+    DEMO = new URLSearchParams(window.location.search).get("demo") === "1";
+  } catch (e) { DEMO = false; }
+  var demoDb = null; // coleções fictícias da demonstração (?demo=1)
 
   var session = null;      // {uid,email,idToken,refreshToken,expiresAt,nome,codigoPareamento}
   var perfil = null;       // documento estabelecimentos/{uid}
@@ -225,6 +265,7 @@ window.CATALOGO_CONFIG = {
     catch (e) { return new Set(); }
   }
   function salvarAlertados() {
+    if (DEMO) return; // demonstração não mistura com a sessão real
     try { localStorage.setItem(ALERTED_KEY, JSON.stringify(Array.from(alertados).slice(-300))); } catch (e) {}
   }
 
@@ -310,6 +351,7 @@ window.CATALOGO_CONFIG = {
     });
   }
   function salvarSessao() {
+    if (DEMO) return; // sessão fictícia nunca é salva no navegador
     try {
       if (session) localStorage.setItem(SESSION_KEY, JSON.stringify(session));
       else localStorage.removeItem(SESSION_KEY);
@@ -332,8 +374,239 @@ window.CATALOGO_CONFIG = {
     });
   }
   function fs(method, caminho, body) {
+    if (DEMO) return fsDemo(method, caminho, body);
     return tokenFresco().then(function (token) {
       return httpJson(method, docsBase() + caminho, body, token);
+    });
+  }
+
+  /* ---------------- demonstração local (?demo=1) ----------------
+     Banco fictício em memória com a mesma "forma" do Firestore REST,
+     para o painel inteiro funcionar sem rede e sem tocar em dados
+     reais: pedidos (saiu para entrega/entregue), imprimir comanda,
+     comanda manual com bairros e Admin (excluir loja fictícia). */
+  function demoErro(status, mensagem) {
+    var e = new Error(mensagem); e.status = status; return e;
+  }
+  function demoClone(v) { return JSON.parse(JSON.stringify(v)); }
+  function demoDocJson(colecao, id, dados) {
+    var copia = demoClone(dados); delete copia.id;
+    return { name: "projects/demo/databases/(default)/documents/" +
+      colecao + "/" + id, fields: encodeFields(copia) };
+  }
+  function criarDemoDb() {
+    var now = Date.now();
+    function loja(id, nome, slug, plano) {
+      return Object.assign({
+        nome: nome, descricao: "Loja fictícia da demonstração.",
+        endereco: "Rua Exemplo, 100 — Centro", telefone: "(11) 90000-0000",
+        slug: slug, aberto: true, pixChave: "demonstracao@exemplo.com",
+        catalogoAtivo: true, fotoPerfil: "", temaCatalogo: "",
+        estiloCatalogo: "", corCatalogo: "", codigoPareamento: "COD-" + id,
+        ownerUid: id, createdAtMillis: now - 10 * DIA, updatedAtMillis: now
+      }, plano || {});
+    }
+    function espelho(l) {
+      var e = demoClone(l);
+      delete e.codigoPareamento; delete e.planoNome;
+      delete e.planoPreco; delete e.planoInicioMillis; delete e.createdAtMillis;
+      return e;
+    }
+    var db = { users: {}, estabelecimentos: {}, catalogos: {}, slugs: {},
+      codigos: {}, motoboys: {}, produtos: {}, bairros: {}, comandas: {},
+      mensagens: {}, planos: {}, config: {}, admins: {}, pagamentos: {} };
+    var minha = loja("demo-loja", "Loja Demonstração", "loja-demonstracao", {
+      codigoPareamento: "DEMO12", planoStatus: "trial", planoNome: "Teste grátis",
+      planoPreco: 0, planoInicioMillis: now - 5 * DIA,
+      planoVencimentoMillis: now + 25 * DIA, trialFimMillis: now + 25 * DIA });
+    var ficticias = [
+      loja("demo-loja-teste", "Lanchonete Exemplo (teste)", "lanchonete-exemplo", {
+        planoStatus: "trial", planoNome: "Teste grátis", planoPreco: 0,
+        planoInicioMillis: now - 2 * DIA,
+        planoVencimentoMillis: now + 28 * DIA, trialFimMillis: now + 28 * DIA }),
+      loja("demo-loja-ativa", "Pizzaria Exemplo (ativa)", "pizzaria-exemplo", {
+        planoStatus: "ativo", planoNome: "Mensal", planoPreco: 49.9,
+        planoInicioMillis: now - 10 * DIA,
+        planoVencimentoMillis: now + 20 * DIA, trialFimMillis: 0 }),
+      loja("demo-loja-vencida", "Marmitas Exemplo (vencida)", "marmitas-exemplo", {
+        planoStatus: "ativo", planoNome: "Mensal", planoPreco: 49.9,
+        planoInicioMillis: now - 40 * DIA,
+        planoVencimentoMillis: now - DIA, trialFimMillis: 0 }),
+      loja("demo-loja-suspensa", "Açaí Exemplo (suspensa)", "acai-exemplo", {
+        planoStatus: "suspenso", planoNome: "Mensal", planoPreco: 49.9,
+        planoInicioMillis: now - 10 * DIA,
+        planoVencimentoMillis: now + 20 * DIA, trialFimMillis: 0 }),
+      loja("demo-loja-sem-plano", "Loja Antiga Exemplo (sem plano)", "loja-antiga-exemplo", {}),
+      loja("demo-loja-liberada", "Doceria Exemplo (liberada)", "doceria-exemplo", {
+        planoStatus: "ativo", planoNome: "Liberado", planoPreco: 0,
+        planoInicioMillis: now - 10 * DIA, planoVencimentoMillis: 0, trialFimMillis: 0 })
+    ];
+    [minha].concat(ficticias).forEach(function (l) {
+      db.estabelecimentos[l.ownerUid] = l;
+      db.catalogos[l.ownerUid] = espelho(l);
+      db.slugs[l.slug] = { estabelecimentoId: l.ownerUid, ownerUid: l.ownerUid };
+      db.codigos[l.codigoPareamento] = { estabelecimentoId: l.ownerUid,
+        estabelecimentoNome: l.nome, ownerUid: l.ownerUid };
+      db.users[l.ownerUid] = { role: "estabelecimento", nome: l.nome,
+        email: "demonstracao@exemplo.com", estabelecimentoId: l.ownerUid,
+        codigoPareamento: l.codigoPareamento, createdAtMillis: now - 10 * DIA };
+    });
+    db.admins["demo-loja"] = { nome: "Administrador (demonstração)" };
+    db.config.sistema = { suporteNome: "Suporte (demonstração)",
+      suporteWhatsapp: "", servidorUrl: "", mercadoPagoPublicKey: "",
+      updatedAtMillis: now };
+    db.planos["demo-plano-mensal"] = { nome: "Mensal (demonstração)", preco: 49.9,
+      dias: 30, ativo: true, ordem: 1, descricao: "Plano de exemplo.",
+      createdAtMillis: now, updatedAtMillis: now };
+    // Filhos de uma loja fictícia, para testar a exclusão completa.
+    var alvo = "demo-loja-teste";
+    db.produtos["demo-prod-alvo"] = { estabelecimentoId: alvo, nome: "Produto da loja fictícia",
+      preco: 10, disponivel: true, ordem: 1, createdAtMillis: now, updatedAtMillis: now };
+    db.bairros["demo-bairro-alvo"] = { estabelecimentoId: alvo, nome: "Centro",
+      taxa: 5, ativo: true, ordem: 1, createdAtMillis: now, updatedAtMillis: now };
+    db.comandas["demo-comanda-alvo"] = { estabelecimentoId: alvo, status: "entregue",
+      origem: "catalogo", clienteNome: "Cliente fictício", total: 15,
+      createdAtMillis: now - DIA, updatedAtMillis: now - DIA };
+    db.mensagens["demo-msg-alvo"] = { estabelecimentoId: alvo, motoboyId: "demo-motoboy-alvo",
+      remetenteUid: alvo, remetenteTipo: "estabelecimento", texto: "Mensagem fictícia.",
+      createdAtMillis: now - DIA, lida: true };
+    db.pagamentos["demo-pag-alvo"] = { estabelecimentoId: alvo, planoId: "demo-plano-mensal",
+      planoNome: "Mensal", valor: 49.9, dias: 30, status: "aprovado",
+      createdAtMillis: now - DIA, updatedAtMillis: now - DIA };
+    db.motoboys["demo-motoboy-alvo"] = { estabelecimentoId: alvo,
+      nome: "Motoboy da loja fictícia", vinculado: true, online: false };
+    // Dados da própria loja da demonstração.
+    db.motoboys["demo-motoboy"] = { estabelecimentoId: "demo-loja",
+      nome: "Motoboy Demonstração", telefone: "(11) 90000-0001",
+      vinculado: true, online: true };
+    db.mensagens["demo-msg-1"] = { estabelecimentoId: "demo-loja",
+      motoboyId: "demo-motoboy", remetenteUid: "demo-motoboy",
+      remetenteTipo: "motoboy", texto: "Estou online (demonstração).",
+      createdAtMillis: now - 3600000, lida: true };
+    [["demo-prod-1", "Pizza exemplo grande", 49.9, "Pizzas"],
+     ["demo-prod-2", "Lanche exemplo", 21, "Lanches"],
+     ["demo-prod-3", "Refrigerante exemplo 2L", 10, "Bebidas"]].forEach(function (p, i) {
+      db.produtos[p[0]] = { estabelecimentoId: "demo-loja", nome: p[1], descricao: "",
+        preco: p[2], categoria: p[3], fotoUrl: "", disponivel: true, ordem: i + 1,
+        promocaoAtiva: p[0] === "demo-prod-2", precoPromocional: 17.9,
+        promocaoFimMillis: p[0] === "demo-prod-2" ? now + 2 * 3600000 : 0,
+        createdAtMillis: now, updatedAtMillis: now };
+    });
+    // Muitos bairros de propósito: testa a busca na janela da comanda manual.
+    ["Centro", "Jardim das Flores", "Vila Nova", "Parque Industrial", "Alto da Serra",
+     "Beira Rio", "Cidade Alta", "Distrito Norte", "Estação", "Fazenda Velha",
+     "Granja Azul", "Horizonte"].forEach(function (nome, i) {
+      db.bairros["demo-bairro-" + (i + 1)] = { estabelecimentoId: "demo-loja",
+        nome: nome, taxa: 4 + i, ativo: true, ordem: i + 1,
+        createdAtMillis: now, updatedAtMillis: now };
+    });
+    db.bairros["demo-bairro-inativo"] = { estabelecimentoId: "demo-loja",
+      nome: "Bairro Inativo Exemplo", taxa: 20, ativo: false, ordem: 99,
+      createdAtMillis: now, updatedAtMillis: now };
+    function comanda(id, campos) {
+      db.comandas[id] = Object.assign({
+        estabelecimentoId: "demo-loja", motoboyId: null, motoboyNome: "",
+        clienteNome: "Cliente Demonstração", clienteTelefone: "(11) 90000-0002",
+        endereco: "Rua Exemplo, 456", complemento: "", referencia: "Perto da praça",
+        bairro: "Centro", origem: "catalogo", itens: "", itensDetalhe: [],
+        subtotal: 0, valorPedido: 0, taxaEntrega: 4, total: 0,
+        formaPagamento: "Pix", trocoPara: 0, observacoes: "", localizador: "",
+        tipoEntrega: "entrega", codigoRetirada: "", status: "novo",
+        createdAtMillis: now - 1800000, updatedAtMillis: now - 1800000,
+        acceptedAtMillis: 0, deliveredAtMillis: 0, createdBy: "catalogo"
+      }, campos || {});
+    }
+    comanda("demo-pedido-novo", {
+      clienteNome: "Cliente do Catálogo (demonstração)", status: "novo",
+      itensDetalhe: [
+        { produtoId: "demo-prod-2", nome: "Lanche exemplo", quantidade: 2,
+          precoUnitario: 17.9, subtotal: 35.8, promocao: true, precoOriginal: 21 },
+        { produtoId: "demo-prod-3", nome: "Refrigerante exemplo 2L", quantidade: 1,
+          precoUnitario: 10, subtotal: 10 }],
+      subtotal: 45.8, valorPedido: 45.8, total: 49.8,
+      formaPagamento: "Dinheiro", trocoPara: 100,
+      observacoes: "Sem cebola (demonstração).", localizador: "1234" });
+    comanda("demo-pedido-pronto", {
+      clienteNome: "Cliente Pronto (demonstração)", status: "pronto",
+      itens: "1x Pizza exemplo grande — R$ 49,90",
+      itensDetalhe: [{ produtoId: "demo-prod-1", nome: "Pizza exemplo grande",
+        quantidade: 1, precoUnitario: 49.9, subtotal: 49.9 }],
+      subtotal: 49.9, valorPedido: 49.9, total: 53.9,
+      createdAtMillis: now - 3600000, acceptedAtMillis: now - 3300000 });
+    comanda("demo-pedido-retirada", {
+      clienteNome: "Cliente Retirada (demonstração)", status: "pronto",
+      tipoEntrega: "retirada", codigoRetirada: "4821", endereco: "", bairro: "",
+      referencia: "", taxaEntrega: 0,
+      itensDetalhe: [{ produtoId: "demo-prod-2", nome: "Lanche exemplo",
+        quantidade: 1, precoUnitario: 17.9, subtotal: 17.9,
+        promocao: true, precoOriginal: 21 }],
+      subtotal: 17.9, valorPedido: 17.9, total: 17.9,
+      formaPagamento: "Cartão", createdAtMillis: now - 2700000,
+      acceptedAtMillis: now - 2400000 });
+    comanda("demo-pedido-entregue", {
+      clienteNome: "Cliente Entregue (demonstração)", status: "entregue",
+      entreguePor: "motoboy", motoboyId: "demo-motoboy",
+      motoboyNome: "Motoboy Demonstração",
+      itensDetalhe: [{ produtoId: "demo-prod-1", nome: "Pizza exemplo grande",
+        quantidade: 1, precoUnitario: 49.9, subtotal: 49.9 }],
+      subtotal: 49.9, valorPedido: 49.9, total: 53.9,
+      createdAtMillis: now - 7200000, deliveredAtMillis: now - 5400000 });
+    return db;
+  }
+  var demoAutoId = 0;
+  function fsDemo(method, caminho, body) {
+    if (!demoDb) demoDb = criarDemoDb();
+    return Promise.resolve().then(function () {
+      if (caminho === ":runQuery") {
+        var q = (body && body.structuredQuery) || {};
+        var colecaoQ = q.from && q.from[0] && q.from[0].collectionId;
+        var filtro = q.where && q.where.fieldFilter;
+        var campo = filtro && filtro.field && filtro.field.fieldPath;
+        var valor = filtro && filtro.value && filtro.value.stringValue;
+        var docs = Object.keys(demoDb[colecaoQ] || {})
+          .filter(function (id) {
+            return !campo || demoDb[colecaoQ][id][campo] === valor;
+          })
+          .slice(0, q.limit || 300)
+          .map(function (id) { return { document: demoDocJson(colecaoQ, id, demoDb[colecaoQ][id]) }; });
+        return docs;
+      }
+      var partes = caminho.split("?");
+      var segmentos = partes[0].split("/").filter(Boolean)
+        .map(function (s) { return decodeURIComponent(s); });
+      var params = new URLSearchParams(partes[1] || "");
+      var colecao = segmentos[0], id = segmentos[1] || "";
+      if (!demoDb[colecao]) demoDb[colecao] = {};
+      if (method === "GET" && !id) {
+        return { documents: Object.keys(demoDb[colecao]).map(function (docId) {
+          return demoDocJson(colecao, docId, demoDb[colecao][docId]);
+        }) };
+      }
+      if (method === "GET") {
+        if (!demoDb[colecao][id]) throw demoErro(404, "NOT_FOUND");
+        return demoDocJson(colecao, id, demoDb[colecao][id]);
+      }
+      if (method === "POST") {
+        var novoId = params.get("documentId") || ("demo-auto-" + (++demoAutoId));
+        if (demoDb[colecao][novoId]) throw demoErro(409, "ALREADY_EXISTS");
+        demoDb[colecao][novoId] = decodeFields(body && body.fields);
+        return demoDocJson(colecao, novoId, demoDb[colecao][novoId]);
+      }
+      if (method === "PATCH") {
+        var atuais = demoDb[colecao][id] || {};
+        var novos = decodeFields(body && body.fields);
+        params.getAll("updateMask.fieldPaths").forEach(function (k) {
+          if (!(k in novos)) delete atuais[k];
+        });
+        demoDb[colecao][id] = Object.assign({}, atuais, novos);
+        return demoDocJson(colecao, id, demoDb[colecao][id]);
+      }
+      if (method === "DELETE") {
+        if (!demoDb[colecao][id]) throw demoErro(404, "NOT_FOUND");
+        delete demoDb[colecao][id];
+        return {};
+      }
+      throw demoErro(400, "Método não suportado na demonstração: " + method);
     });
   }
   function getDoc(colecao, id) {
@@ -724,6 +997,10 @@ window.CATALOGO_CONFIG = {
   function sair() {
     pararSom();
     clearInterval(pollTimer); clearInterval(pagamentoTimer);
+    if (DEMO) { // volta ao painel real, sem o ?demo=1
+      window.location.href = window.location.pathname;
+      return;
+    }
     session = null; perfil = null; salvarSessao();
     renderAuth("entrar");
   }
@@ -800,6 +1077,8 @@ window.CATALOGO_CONFIG = {
         (foto ? '<img src="' + esc(foto) + '" alt="">' : esc((perfil && perfil.nome || "M").charAt(0).toUpperCase())) +
         "</div><div><h1>" + esc(perfil && perfil.nome || session.nome || "Minha loja") + "</h1>" +
         "<p>" + esc(session.email) + "</p></div></div>" +
+      (DEMO ? '<div class="aviso">Modo demonstração — dados fictícios, ' +
+        "nada é enviado nem salvo de verdade.</div>" : "") +
       abas.map(function (a) {
         return '<button class="nav-btn' + (view === a[0] ? " ativo" : "") +
           '" data-view="' + a[0] + '"><span>' + a[1] + "</span>" +
@@ -807,7 +1086,8 @@ window.CATALOGO_CONFIG = {
       }).join("") +
       '<div class="spacer"></div>' +
       '<button class="nav-btn" id="btn-atualizar"><span>Atualizar agora</span></button>' +
-      '<button class="nav-btn" id="btn-sair"><span>Sair da conta</span></button>' +
+      '<button class="nav-btn" id="btn-sair"><span>' +
+      (DEMO ? "Sair da demonstração" : "Sair da conta") + "</span></button>" +
       '</aside><main class="main" id="main"></main></div>';
     document.querySelectorAll("[data-view]").forEach(function (b) {
       b.onclick = function () {
@@ -835,6 +1115,8 @@ window.CATALOGO_CONFIG = {
   function statusLabel(s, c) {
     if (ehRetirada(c) && s === "pronto") return "Pronto para retirar";
     if (ehRetirada(c) && s === "entregue") return "Retirado";
+    // Loja despachou sem motoboy (saiuPorLoja): deixa claro na lista/detalhe.
+    if (s === "a_caminho" && c && c.saiuPorLoja) return "Saiu para entrega (sem motoboy)";
     return { novo: "Novo pedido", aceito: "Aceito", em_preparo: "Em preparo",
       pronto: "Pronto", enviado_motoboy: "Enviado ao motoboy", aguardando: "Aguardando motoboy",
       aceita: "Aceita pelo motoboy", a_caminho: "A caminho", entregue: "Entregue",
@@ -904,8 +1186,11 @@ window.CATALOGO_CONFIG = {
           texto(c.clienteTelefone).indexOf(q) >= 0;
       }
       if (filtroPedidos === "novos") return c.status === "novo";
-      if (filtroPedidos === "andamento") return ["aceito", "em_preparo", "pronto"].indexOf(c.status) >= 0;
-      if (filtroPedidos === "motoboy") return !ehRetirada(c) && ["enviado_motoboy", "aguardando", "aceita", "a_caminho"].indexOf(c.status) >= 0;
+      // Saiu pela loja (sem motoboy) continua "em andamento", não "com o motoboy".
+      if (filtroPedidos === "andamento") return ["aceito", "em_preparo", "pronto"].indexOf(c.status) >= 0 ||
+        (c.status === "a_caminho" && !!c.saiuPorLoja);
+      if (filtroPedidos === "motoboy") return !ehRetirada(c) && !c.saiuPorLoja &&
+        ["enviado_motoboy", "aguardando", "aceita", "a_caminho"].indexOf(c.status) >= 0;
       if (filtroPedidos === "finalizados") return ["entregue", "cancelada"].indexOf(c.status) >= 0;
       return true;
     });
@@ -995,8 +1280,16 @@ window.CATALOGO_CONFIG = {
       "aguardando", "aceita", "a_caminho"].indexOf(c.status) >= 0;
   }
   function comMotoboy(c) {
+    if (c && c.saiuPorLoja) return false; // saiu pela loja, sem motoboy
     return ["enviado_motoboy", "aguardando", "aceita", "a_caminho"]
       .indexOf(c.status) >= 0;
+  }
+  // "Saiu para entrega" pela própria loja (motoboy opcional): só entrega,
+  // enquanto o pedido ainda está na loja. Despachar bloqueia com plano
+  // vencido/suspenso (igual a enviar ao motoboy); concluir, não.
+  function podeSaiuParaEntrega(c) {
+    if (!c || ehRetirada(c)) return false;
+    return ["novo", "aceito", "em_preparo", "pronto"].indexOf(c.status) >= 0;
   }
   function renderDetalhePedido() {
     var c = comandas.find(function (x) { return x.id === detalheId; });
@@ -1012,7 +1305,10 @@ window.CATALOGO_CONFIG = {
         esc(c.codigoRetirada || "—") + ")</button>";
     }
     if (c.status === "pronto" && !ehRetirada(c)) acoes += '<button class="btn btn-laranja" data-acao="enviar">Enviar para o motoboy</button>';
+    if (podeSaiuParaEntrega(c)) acoes += '<button class="btn btn-laranja" data-acao="saiu">Saiu para entrega</button>';
     if (podeMarcarEntregue(c)) acoes += '<button class="btn btn-verde" data-acao="entregue">\u2713 Entregue</button>';
+    // Imprimir vale para qualquer estado/tipo, inclusive finalizado.
+    acoes += '<button class="btn" data-acao="imprimir">Imprimir comanda</button>';
     if (!terminal) acoes += '<button class="btn btn-vermelho" data-acao="cancelar">Cancelar pedido</button>';
     $("main").innerHTML = titulo("Pedido de " + (c.clienteNome || "cliente"),
         "Pedido " + codigoPedidoNumerico(c.id) + " • " +
@@ -1036,7 +1332,11 @@ window.CATALOGO_CONFIG = {
       "<p><strong>" + esc(c.clienteNome || "") + "</strong><br>" + esc(c.clienteTelefone || "") + "</p>" +
       (ehRetirada(c) ? "<p>Cliente retira no balcão informando o código.</p>"
         : "<p>" + esc([c.endereco, c.complemento, c.bairro, c.referencia].filter(Boolean).join(" — ")) + "</p>") +
-      (!ehRetirada(c) && c.motoboyNome ? "<p>Motoboy: <strong>" + esc(c.motoboyNome) + "</strong></p>" : "") +
+      (!ehRetirada(c) && c.saiuPorLoja && c.status === "a_caminho"
+        ? "<p><strong>Saiu para entrega (sem motoboy)</strong>" +
+          (num(c.saiuEmMillis) ? " às " + esc(horaLabel(num(c.saiuEmMillis))) : "") +
+          ". Ao chegar, toque em ✓ Entregue.</p>"
+        : !ehRetirada(c) && c.motoboyNome ? "<p>Motoboy: <strong>" + esc(c.motoboyNome) + "</strong></p>" : "") +
       (terminal || ehRetirada(c) ? "" :
         campo("Localizador (número do aplicativo iFood/99)",
           '<input id="d-localizador" maxlength="40" value="' + esc(c.localizador || "") + '">') +
@@ -1052,6 +1352,10 @@ window.CATALOGO_CONFIG = {
       b.onclick = function () {
         var acao = b.getAttribute("data-acao");
         var loc = $("d-localizador") ? texto($("d-localizador").value) : texto(c.localizador);
+        if (acao === "imprimir") {
+          // Imprime com o localizador como está na tela, mesmo sem salvar.
+          return escolherLarguraBobina(Object.assign({}, c, { localizador: loc }));
+        }
         if (acao === "cancelar") {
           if (!confirm("Cancelar este pedido?")) return;
           pararSom();
@@ -1094,29 +1398,192 @@ window.CATALOGO_CONFIG = {
             atualizarComanda(c, { status: "enviado_motoboy", motoboyId: m.id || null,
               motoboyNome: m.nome, localizador: loc }, "Comanda enviada para o motoboy.");
           });
+        } else if (acao === "saiu") {
+          // Despachar pela loja: plano vencido/suspenso já bloqueou acima,
+          // igual a enviar ao motoboy. Depois, ✓ Entregue conclui normal.
+          if (!confirm("Marcar que o pedido saiu para entrega (sem motoboy)?\n\n" +
+              "O cliente vê \"Saiu para entrega\" no acompanhamento. " +
+              "Quando chegar, toque em ✓ Entregue.")) return;
+          pararSom();
+          atualizarComanda(c, { status: "a_caminho", saiuPorLoja: true,
+            motoboyId: "", motoboyNome: "", saiuEmMillis: Date.now(),
+            localizador: loc }, "Pedido saiu para entrega (sem motoboy).");
         }
       };
+    });
+  }
+  /* ---------------- imprimir comanda (bobina 58/80mm) ---------------- */
+  var BOBINA_KEY = "maxdelivery_painel_bobina_mm";
+  function larguraBobinaPreferida() {
+    try { return localStorage.getItem(BOBINA_KEY) === "80" ? 80 : 58; }
+    catch (e) { return 58; }
+  }
+  function escolherLarguraBobina(c) {
+    var preferida = larguraBobinaPreferida();
+    function botao(mm) {
+      return '<button class="btn btn-bloco' + (mm === preferida ? " btn-primario" : "") +
+        '" style="margin-bottom:.5rem" data-bobina="' + mm + '">Bobina ' + mm + "mm" +
+        (mm === preferida ? " (última usada)" : "") + "</button>";
+    }
+    modal("Imprimir comanda",
+      '<p class="muted">Escolha a largura da bobina da impressora térmica. ' +
+      "Só a comanda imprime; o resto do painel fica fora.</p>" +
+      botao(58) + botao(80) +
+      '<button class="btn btn-bloco" data-bobina="0">Voltar</button>',
+      function (box) {
+        box.querySelectorAll("[data-bobina]").forEach(function (b) {
+          b.onclick = function () {
+            var mm = parseInt(b.getAttribute("data-bobina"), 10);
+            fecharModal();
+            if (mm === 58 || mm === 80) imprimirComanda(c, mm);
+          };
+        });
+      });
+  }
+  function dataHoraLabel(ms) {
+    if (!ms) return "";
+    return new Date(ms).toLocaleString("pt-BR", { day: "2-digit", month: "2-digit",
+      year: "numeric", hour: "2-digit", minute: "2-digit" });
+  }
+  // HTML da comanda para a bobina (função pura, testável): loja, código
+  // numérico de 6 dígitos, data/hora, cliente, entrega ou retirada com
+  // código em destaque, itens com quantidade/preço (promoção), valores,
+  // pagamento/troco, localizador e observações.
+  function montarComandaImpressaoHtml(c, lojaNome) {
+    var retirada = ehRetirada(c);
+    var linhas = [];
+    function linha(rotulo, valor, classe) {
+      linhas.push('<div class="imp-linha' + (classe ? " " + classe : "") +
+        '"><span>' + esc(rotulo) + "</span><span>" + esc(valor) + "</span></div>");
+    }
+    function separador() { linhas.push('<div class="imp-sep"></div>'); }
+    linhas.push('<div class="imp-loja">' + esc(lojaNome || "Loja") + "</div>");
+    linhas.push('<div class="imp-centro imp-codigo">Pedido ' +
+      codigoPedidoNumerico(c.id) + "</div>");
+    if (num(c.createdAtMillis)) {
+      linhas.push('<div class="imp-centro">' +
+        esc(dataHoraLabel(num(c.createdAtMillis))) + "</div>");
+    }
+    separador();
+    linhas.push("<div><strong>" + esc(c.clienteNome || "Cliente") + "</strong></div>");
+    if (texto(c.clienteTelefone)) linhas.push("<div>" + esc(c.clienteTelefone) + "</div>");
+    if (retirada) {
+      linhas.push('<div class="imp-destaque">RETIRADA NO LOCAL</div>');
+      linhas.push('<div class="imp-retirada-codigo">' +
+        esc(c.codigoRetirada || "—") + "</div>");
+      linhas.push('<div class="imp-centro">Código do balcão</div>');
+    } else {
+      if (texto(c.endereco)) linhas.push("<div>" + esc(c.endereco) + "</div>");
+      if (texto(c.complemento)) linhas.push("<div>" + esc(c.complemento) + "</div>");
+      if (texto(c.bairro)) linhas.push("<div>Bairro: " + esc(c.bairro) + "</div>");
+      if (texto(c.referencia)) linhas.push("<div>Referência: " + esc(c.referencia) + "</div>");
+      if (c.saiuPorLoja && c.status === "a_caminho") {
+        linhas.push("<div>Saiu para entrega (sem motoboy)</div>");
+      } else if (texto(c.motoboyNome)) {
+        linhas.push("<div>Motoboy: " + esc(c.motoboyNome) + "</div>");
+      }
+    }
+    separador();
+    var detalhe = Array.isArray(c.itensDetalhe) ? c.itensDetalhe : [];
+    if (detalhe.length) {
+      detalhe.forEach(function (i) {
+        var qtd = num(i.quantidade, 1) || 1;
+        var subtotalItem = num(i.subtotal) || qtd * num(i.precoUnitario);
+        linha(qtd + "x " + texto(i.nome), brl(subtotalItem));
+        if (qtd > 1 && num(i.precoUnitario)) {
+          linhas.push('<div class="imp-sub">' + qtd + " x " +
+            esc(brl(num(i.precoUnitario))) + "</div>");
+        }
+        if (i.promocao) {
+          linhas.push('<div class="imp-sub">promoção, de ' +
+            esc(brl(num(i.precoOriginal))) + "</div>");
+        }
+      });
+    } else if (texto(c.itens)) {
+      linhas.push('<div class="imp-itens-texto">' + esc(c.itens) + "</div>");
+    } else {
+      linhas.push("<div>(sem itens detalhados)</div>");
+    }
+    separador();
+    linha("Subtotal", brl(num(c.subtotal || c.valorPedido)));
+    if (!retirada) linha("Taxa de entrega", brl(num(c.taxaEntrega)));
+    linha("TOTAL", brl(num(c.total)), "imp-total");
+    separador();
+    if (texto(c.formaPagamento)) linha("Pagamento", c.formaPagamento);
+    if (num(c.trocoPara) > 0) {
+      linha("Troco para", brl(num(c.trocoPara)));
+      var troco = num(c.trocoPara) - num(c.total);
+      if (troco > 0) linha("Troco", brl(Math.round(troco * 100) / 100));
+    }
+    if (texto(c.localizador)) {
+      separador();
+      linhas.push('<div class="imp-destaque">Localizador: ' +
+        esc(c.localizador) + "</div>");
+    }
+    if (texto(c.observacoes)) {
+      separador();
+      linhas.push("<div><strong>Observações:</strong> " + esc(c.observacoes) + "</div>");
+    }
+    separador();
+    linhas.push('<div class="imp-centro">Obrigado!</div>');
+    return linhas.join("");
+  }
+  function imprimirComanda(c, larguraMm) {
+    var mm = larguraMm === 80 ? 80 : 58;
+    try { localStorage.setItem(BOBINA_KEY, String(mm)); } catch (e) {}
+    var antiga = $("area-impressao");
+    if (antiga) antiga.remove();
+    var area = document.createElement("div");
+    area.id = "area-impressao";
+    area.className = "bobina-" + mm;
+    area.innerHTML = montarComandaImpressaoHtml(c,
+      texto(perfil && perfil.nome) || texto(session && session.nome));
+    document.body.appendChild(area);
+    // @page com a largura da bobina escolhida (58 ou 80mm, sem margem).
+    var estilo = $("estilo-pagina-impressao");
+    if (!estilo) {
+      estilo = document.createElement("style");
+      estilo.id = "estilo-pagina-impressao";
+      document.head.appendChild(estilo);
+    }
+    estilo.textContent = "@media print { @page { size: " + mm +
+      "mm auto; margin: 0; } }";
+    window.print();
+  }
+  // Busca de bairro sem acento/caixa (janela da comanda manual).
+  function normalizarBusca(s) {
+    return texto(s).toLowerCase()
+      .normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+  }
+  function filtrarBairros(lista, busca) {
+    var q = normalizarBusca(busca);
+    if (!q) return lista.slice();
+    return lista.filter(function (b) {
+      return normalizarBusca(b.nome).indexOf(q) >= 0;
     });
   }
   function renderNovaComanda() {
     if (bloquearSePlano()) return;
     formAberto = true;
     var ativos = bairros.filter(function (b) { return b.ativo !== false; });
+    var bairroEscolhido = null; // {id, nome, taxa} escolhido na janela
     $("main").innerHTML = titulo("Nova comanda manual",
         "Entrega vai direto para o motoboy; retirada gera código para o balcão.") +
       '<form id="form-comanda" class="card">' +
       campo("Tipo do pedido",
         '<select id="n-tipo"><option value="entrega">Entrega (motoboy)</option>' +
         '<option value="retirada">Retirada no local (código no balcão)</option></select>') +
-      '<p class="muted" id="n-retirada-info" hidden>Sem endereço e sem taxa. Ao salvar, ' +
+      '<p class="muted" id="n-retirada-info" hidden>Sem endereço, sem bairro e sem taxa. Ao salvar, ' +
       "o sistema gera o código de 4 dígitos para o cliente informar no balcão.</p>" +
       '<div class="grid-2"><div>' +
       campo("Nome do cliente *", '<input id="n-cliente" required>') +
       campo("Telefone / WhatsApp", '<input id="n-telefone" type="tel">') +
       '<div id="n-entrega-campos">' +
       campo("Endereço completo *", '<input id="n-endereco">') +
-      campo("Bairro", '<input id="n-bairro" list="lista-bairros"><datalist id="lista-bairros">' +
-        ativos.map(function (b) { return '<option value="' + esc(b.nome) + '">'; }).join("") + "</datalist>") +
+      campo("Bairro (taxa automática)",
+        '<button class="bairro-escolhido" type="button" id="n-bairro-btn">' +
+        '<span id="n-bairro-texto">Escolher bairro</span>' +
+        '<span class="trocar">Escolher</span></button>') +
       campo("Complemento", '<input id="n-complemento">') +
       campo("Ponto de referência", '<input id="n-referencia">') +
       '</div></div><div>' +
@@ -1124,6 +1591,7 @@ window.CATALOGO_CONFIG = {
       campo("Valor do pedido (R$)", '<input id="n-valor" inputmode="decimal" placeholder="59,90">') +
       '<div id="n-taxa-campo">' +
       campo("Taxa de entrega (R$)", '<input id="n-taxa" inputmode="decimal" placeholder="7,00">') + "</div>" +
+      '<p class="total-manual">Total: <span class="valor" id="n-total">' + brl(0) + "</span></p>" +
       campo("Forma de pagamento", '<select id="n-pagamento"><option>Pix</option><option>Cartão</option><option>Dinheiro</option></select>') +
       campo("Troco para (só dinheiro)", '<input id="n-troco" inputmode="decimal">') +
       '<div id="n-localizador-campo">' +
@@ -1132,10 +1600,66 @@ window.CATALOGO_CONFIG = {
       "</div></div>" +
       '<div class="row"><button class="btn" type="button" id="n-voltar">Voltar</button>' +
       '<button class="btn btn-primario" type="submit" id="n-submit">Enviar comanda para o motoboy</button></div></form>';
-    $("n-bairro").addEventListener("change", function () {
-      var b = ativos.find(function (x) { return texto(x.nome).toLowerCase() === texto($("n-bairro").value).toLowerCase(); });
-      if (b) $("n-taxa").value = moneyInput(b.taxa);
-    });
+    function atualizarTotalManual() {
+      var retirada = $("n-tipo").value === "retirada";
+      var total = parseMoney($("n-valor").value) +
+        (retirada ? 0 : parseMoney($("n-taxa").value));
+      $("n-total").textContent = brl(Math.round(total * 100) / 100);
+    }
+    function mostrarBairroEscolhido() {
+      $("n-bairro-texto").textContent = bairroEscolhido
+        ? bairroEscolhido.nome + " — taxa " + brl(num(bairroEscolhido.taxa))
+        : "Escolher bairro";
+      $("n-bairro-btn").querySelector(".trocar").textContent =
+        bairroEscolhido ? "Trocar" : "Escolher";
+    }
+    // Bairros numa janela (modal) com nome + taxa; busca quando são muitos.
+    function escolherBairro() {
+      var comBusca = ativos.length > 8;
+      modal("Escolher bairro",
+        (comBusca
+          ? campo("Buscar bairro", '<input id="n-bairro-busca" placeholder="Digite o nome do bairro" autocomplete="off">')
+          : "") +
+        '<div class="lista-bairros" id="n-bairro-lista"></div>' +
+        '<button class="btn btn-bloco" style="margin-top:.7rem" id="n-bairro-voltar">Voltar</button>',
+        function (box) {
+          function desenhar(busca) {
+            var lista = filtrarBairros(ativos, busca);
+            $("n-bairro-lista").innerHTML = lista.length
+              ? lista.map(function (b) {
+                  return '<button class="btn bairro-opcao" type="button" data-bairro="' +
+                    esc(b.id) + '"><span>' + esc(b.nome) + '</span>' +
+                    '<span class="taxa">' + brl(num(b.taxa)) + "</span></button>";
+                }).join("")
+              : '<p class="muted">' + (ativos.length
+                  ? "Nenhum bairro encontrado com essa busca."
+                  : "Nenhum bairro cadastrado ainda. Cadastre na aba Bairros ou informe a taxa manualmente.") +
+                "</p>";
+            box.querySelectorAll("[data-bairro]").forEach(function (btn) {
+              btn.onclick = function () {
+                bairroEscolhido = ativos.find(function (x) {
+                  return x.id === btn.getAttribute("data-bairro");
+                }) || null;
+                if (bairroEscolhido) $("n-taxa").value = moneyInput(bairroEscolhido.taxa);
+                mostrarBairroEscolhido();
+                atualizarTotalManual();
+                fecharModal();
+              };
+            });
+          }
+          desenhar("");
+          var buscaEl = $("n-bairro-busca");
+          if (buscaEl) {
+            buscaEl.addEventListener("input", function () { desenhar(buscaEl.value); });
+            buscaEl.focus();
+          }
+          $("n-bairro-voltar").onclick = fecharModal;
+        });
+    }
+    $("n-bairro-btn").onclick = escolherBairro;
+    $("n-valor").addEventListener("input", atualizarTotalManual);
+    $("n-taxa").addEventListener("input", atualizarTotalManual);
+    atualizarTotalManual();
     $("n-voltar").onclick = function () { formAberto = false; render(); };
     $("n-tipo").onchange = function () {
       var retirada = this.value === "retirada";
@@ -1146,6 +1670,7 @@ window.CATALOGO_CONFIG = {
       $("n-endereco").required = !retirada;
       $("n-submit").textContent = retirada
         ? "Salvar retirada e gerar código" : "Enviar comanda para o motoboy";
+      atualizarTotalManual();
     };
     $("form-comanda").onsubmit = function (ev) {
       ev.preventDefault();
@@ -1167,7 +1692,7 @@ window.CATALOGO_CONFIG = {
           endereco: retirada ? "" : texto($("n-endereco").value),
           complemento: retirada ? "" : texto($("n-complemento").value),
           referencia: retirada ? "" : texto($("n-referencia").value),
-          bairro: retirada ? "" : texto($("n-bairro").value),
+          bairro: retirada || !bairroEscolhido ? "" : texto(bairroEscolhido.nome),
           origem: "manual", itens: texto($("n-itens").value), itensDetalhe: [],
           subtotal: subtotal, valorPedido: subtotal, taxaEntrega: taxa, total: subtotal + taxa,
           formaPagamento: $("n-pagamento").value, trocoPara: parseMoney($("n-troco").value),
@@ -1853,6 +2378,16 @@ window.CATALOGO_CONFIG = {
             : '<button class="btn btn-vermelho" data-admin="suspender" data-loja="' + esc(l.id) + '">Suspender</button>') +
           '<button class="btn" data-admin="editar" data-loja="' + esc(l.id) + '">Editar plano</button>' +
           (l.slug ? '<button class="btn" data-admin="copiar" data-loja="' + esc(l.id) + '">Copiar link</button>' : "") +
+          "</div>" +
+          // Excluir loja: abaixo de Suspender, vermelho; a própria loja
+          // do administrador logado é bloqueada (protege a loja dele).
+          '<div style="margin-top:.6rem">' +
+          (l.id === session.uid
+            ? '<button class="btn btn-vermelho btn-bloco" disabled ' +
+              'title="Você não pode excluir a própria loja.">Excluir loja</button>' +
+              '<p class="muted small">Você não pode excluir a própria loja.</p>'
+            : '<button class="btn btn-vermelho btn-bloco" data-admin="excluir-loja" data-loja="' +
+              esc(l.id) + '">Excluir loja</button>') +
           "</div></article>";
       }).join("") + "</div>";
     $("admin-recarregar").onclick = function () { adminLojas = null; renderAdmin(); };
@@ -1924,8 +2459,125 @@ window.CATALOGO_CONFIG = {
       planoVencimentoMillis: now, trialFimMillis: 0
     });
   }
+  /* Excluir loja (Admin): apaga os dados da loja no Firestore, filhos
+     primeiro e o documento da loja por último. Precisa das regras v1.9
+     publicadas; sem elas, a exclusão falha com permissão e nada da loja
+     é apagado (o resto do painel continua funcionando). O login
+     (e-mail/senha) NÃO é apagado — um app não apaga o login de outra
+     pessoa — mas fica sem acesso; ao entrar de novo, a pessoa precisa
+     completar o cadastro como loja nova. A própria loja do admin
+     logado nunca pode ser excluída por aqui. */
+  function apagarDocsDaConsulta(colecao, campo, valor) {
+    // Apaga em lotes (a consulta traz até 300 por vez) até não sobrar
+    // nenhum. Se um apagar falhar, para e propaga o erro: quem chama
+    // NÃO apaga o documento da loja, e dá para tentar de novo.
+    function lote() {
+      return queryEquals(colecao, campo, valor, 300).then(function (docs) {
+        if (!docs.length) return null;
+        var fila = docs.slice();
+        function proximo() {
+          var grupo = fila.splice(0, 10);
+          if (!grupo.length) return lote();
+          return Promise.all(grupo.map(function (d) {
+            return deleteDoc(colecao, d.id);
+          })).then(proximo);
+        }
+        return proximo();
+      });
+    }
+    return lote();
+  }
+  function apagarDocSeDaLoja(colecao, id, uidLoja) {
+    // Slug/código conhecido só apaga se ainda for desta loja (se o
+    // endereço já foi reaproveitado por outra, não mexe).
+    if (!texto(id)) return Promise.resolve();
+    return getDoc(colecao, id).then(function (doc) {
+      if (!doc) return null; // já não existe: ok
+      if (doc.ownerUid !== uidLoja && doc.estabelecimentoId !== uidLoja) return null;
+      return deleteDoc(colecao, id);
+    });
+  }
+  function executarExclusaoLoja(loja) {
+    var uidLoja = loja.id;
+    // Filhos primeiro, nesta ordem; estabelecimentos por último.
+    var passos = [
+      ["produtos", "estabelecimentoId"], ["bairros", "estabelecimentoId"],
+      ["comandas", "estabelecimentoId"], ["mensagens", "estabelecimentoId"],
+      ["pagamentos", "estabelecimentoId"], ["motoboys", "estabelecimentoId"],
+      ["slugs", "ownerUid"], ["codigos", "ownerUid"]
+    ];
+    var cadeia = Promise.resolve();
+    passos.forEach(function (passo) {
+      cadeia = cadeia.then(function () {
+        return apagarDocsDaConsulta(passo[0], passo[1], uidLoja);
+      });
+    });
+    return cadeia
+      .then(function () { return apagarDocSeDaLoja("slugs", texto(loja.slug), uidLoja); })
+      .then(function () {
+        return apagarDocSeDaLoja("codigos", texto(loja.codigoPareamento), uidLoja);
+      })
+      .then(function () { return deleteDoc("catalogos", uidLoja); })
+      .then(function () { return deleteDoc("users", uidLoja); })
+      .then(function () { return deleteDoc("estabelecimentos", uidLoja); });
+  }
+  function confirmarExcluirLoja(loja) {
+    if (!loja) return;
+    if (loja.id === session.uid) {
+      alert("Você não pode excluir a própria loja.");
+      return;
+    }
+    var nome = texto(loja.nome) || "Loja";
+    modal("Excluir loja",
+      '<div class="erro">Atenção: excluir "' + esc(nome) +
+      '" é IRREVERSÍVEL e não tem desfazer.</div>' +
+      "<p>Serão apagados para sempre: o cadastro da loja e o catálogo " +
+      "(o link para de funcionar), produtos, bairros, pedidos/comandas, " +
+      "mensagens do chat, pagamentos, motoboys vinculados, endereço do " +
+      "catálogo e código de pareamento.</p>" +
+      "<p>O login (e-mail e senha) <strong>não</strong> é apagado, mas fica " +
+      "sem acesso nenhum. Se a pessoa entrar de novo com esse login, " +
+      "precisará completar o cadastro como uma loja nova.</p>" +
+      campo("Para confirmar, digite o nome exato da loja: " + nome,
+        '<input id="excluir-loja-nome" autocomplete="off" placeholder="' + esc(nome) + '">') +
+      '<button class="btn btn-vermelho btn-bloco" id="excluir-loja-confirmar" disabled>' +
+      "Excluir loja para sempre</button>" +
+      '<button class="btn btn-bloco" style="margin-top:.5rem" id="excluir-loja-voltar">Voltar</button>',
+      function () {
+        var entrada = $("excluir-loja-nome");
+        var confirmar = $("excluir-loja-confirmar");
+        entrada.addEventListener("input", function () {
+          confirmar.disabled = texto(entrada.value) !== nome;
+        });
+        entrada.focus();
+        $("excluir-loja-voltar").onclick = fecharModal;
+        confirmar.onclick = function () {
+          if (texto(entrada.value) !== nome) return;
+          confirmar.disabled = true;
+          confirmar.textContent = "Excluindo a loja...";
+          executarExclusaoLoja(loja).then(function () {
+            fecharModal();
+            adminLojas = (adminLojas || []).filter(function (l) {
+              return l.id !== loja.id;
+            });
+            toast("Loja \"" + nome + "\" excluída.");
+            renderAdmin();
+          }).catch(function (e) {
+            fecharModal();
+            alert("Não foi possível excluir a loja \"" + nome + "\" por completo.\n\n" +
+              erroAmigavel(e) + "\n\nO cadastro da loja NÃO foi apagado. " +
+              "Confira se as regras v1.9 do Firestore foram publicadas " +
+              "(sem elas, excluir loja falha com permissão) e tente de novo: " +
+              "o que já foi apagado não volta, e a nova tentativa continua de onde parou.");
+            adminLojas = null;
+            renderAdmin();
+          });
+        };
+      });
+  }
   function adminAcao(acao, loja) {
     var now = Date.now(), venc = num(loja.planoVencimentoMillis);
+    if (acao === "excluir-loja") return confirmarExcluirLoja(loja);
     if (acao === "copiar") {
       navigator.clipboard.writeText(linkCatalogo(loja.slug))
         .then(function () { toast("Link copiado."); });
@@ -2104,7 +2756,15 @@ window.CATALOGO_CONFIG = {
     if (fundo) fundo.remove();
   }
   try { session = JSON.parse(localStorage.getItem(SESSION_KEY) || "null"); } catch (e) { session = null; }
-  if (!CONFIG.apiKey || !CONFIG.projectId) {
+  if (DEMO) {
+    // Sessão fictícia local; a sessão real salva (se houver) fica intacta.
+    session = { uid: "demo-loja", email: "demonstracao@exemplo.com",
+      idToken: "demonstracao", refreshToken: "demonstracao",
+      expiresAt: Date.now() + 3600000, nome: "Loja Demonstração",
+      codigoPareamento: "DEMO12" };
+    demoDb = criarDemoDb();
+    iniciarPainel();
+  } else if (!CONFIG.apiKey || !CONFIG.projectId) {
     $("app").innerHTML = '<div class="auth-wrap"><div class="card auth">' +
       '<div class="erro">Painel sem configuração do Firebase. Gere o arquivo com build-painel.py.</div></div></div>';
   } else if (session && session.uid && session.refreshToken) {
