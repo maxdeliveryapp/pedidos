@@ -409,7 +409,8 @@ window.CATALOGO_CONFIG = {
     function espelho(l) {
       var e = demoClone(l);
       delete e.codigoPareamento; delete e.planoNome;
-      delete e.planoPreco; delete e.planoInicioMillis; delete e.createdAtMillis;
+      delete e.planoPreco; delete e.planoDesconto;
+      delete e.planoInicioMillis; delete e.createdAtMillis;
       return e;
     }
     var db = { users: {}, estabelecimentos: {}, catalogos: {}, slugs: {},
@@ -417,15 +418,15 @@ window.CATALOGO_CONFIG = {
       mensagens: {}, planos: {}, config: {}, admins: {}, pagamentos: {} };
     var minha = loja("demo-loja", "Loja Demonstração", "loja-demonstracao", {
       codigoPareamento: "DEMO12", planoStatus: "trial", planoNome: "Teste grátis",
-      planoPreco: 0, planoInicioMillis: now - 5 * DIA,
+      planoPreco: 0, planoDesconto: 10, planoInicioMillis: now - 5 * DIA,
       planoVencimentoMillis: now + 25 * DIA, trialFimMillis: now + 25 * DIA });
     var ficticias = [
       loja("demo-loja-teste", "Lanchonete Exemplo (teste)", "lanchonete-exemplo", {
-        planoStatus: "trial", planoNome: "Teste grátis", planoPreco: 0,
+        planoStatus: "trial", planoNome: "Teste grátis", planoPreco: 0, planoDesconto: 0,
         planoInicioMillis: now - 2 * DIA,
         planoVencimentoMillis: now + 28 * DIA, trialFimMillis: now + 28 * DIA }),
       loja("demo-loja-ativa", "Pizzaria Exemplo (ativa)", "pizzaria-exemplo", {
-        planoStatus: "ativo", planoNome: "Mensal", planoPreco: 49.9,
+        planoStatus: "ativo", planoNome: "Mensal", planoPreco: 50, planoDesconto: 10,
         planoInicioMillis: now - 10 * DIA,
         planoVencimentoMillis: now + 20 * DIA, trialFimMillis: 0 }),
       loja("demo-loja-vencida", "Marmitas Exemplo (vencida)", "marmitas-exemplo", {
@@ -455,7 +456,7 @@ window.CATALOGO_CONFIG = {
     db.config.sistema = { suporteNome: "Suporte (demonstração)",
       suporteWhatsapp: "", servidorUrl: "", mercadoPagoPublicKey: "",
       updatedAtMillis: now };
-    db.planos["demo-plano-mensal"] = { nome: "Mensal (demonstração)", preco: 49.9,
+    db.planos["demo-plano-mensal"] = { nome: "Mensal (demonstração)", preco: 50,
       dias: 30, ativo: true, ordem: 1, descricao: "Plano de exemplo.",
       createdAtMillis: now, updatedAtMillis: now };
     // Filhos de uma loja fictícia, para testar a exclusão completa.
@@ -747,6 +748,35 @@ window.CATALOGO_CONFIG = {
     var b = $("btn-renovar-pix-aviso");
     if (b) b.onclick = function () { view = "conta"; render(); };
   }
+  // Desconto individual por loja (v1.28): campo privado planoDesconto,
+  // só o admin altera, nunca vai ao espelho público. Renovação cobra
+  // preço do plano − desconto, piso R$ 1,00; desconto que cobre o plano
+  // inteiro recusa o Pix (loja grátis = plano liberado). Mesma regra do
+  // app e do servidor de pagamentos.
+  function planoDesconto(p) {
+    var d = Math.round(num((p || perfil || {}).planoDesconto) * 100) / 100;
+    return d > 0 ? d : 0;
+  }
+  function descontoCobrePlano(preco, desconto) {
+    preco = Math.round(num(preco) * 100) / 100;
+    return preco > 0 && planoDesconto({ planoDesconto: desconto }) >= preco;
+  }
+  function valorFinalRenovacao(preco, desconto) {
+    preco = Math.round(num(preco) * 100) / 100;
+    if (preco <= 0 || descontoCobrePlano(preco, desconto)) return 0;
+    var fin = Math.max(1, Math.round((preco - planoDesconto({ planoDesconto: desconto })) * 100) / 100);
+    return fin > preco ? preco : fin;
+  }
+  function descontoAplicado(preco, desconto) {
+    var fin = valorFinalRenovacao(preco, desconto);
+    if (!fin) return 0;
+    var aplicado = Math.round((num(preco) - fin) * 100) / 100;
+    return aplicado > 0 ? aplicado : 0;
+  }
+  function precoPlanoPrincipal(loja) {
+    var ativo = planosVenda.filter(function (x) { return x.ativo !== false && num(x.preco) > 0; })[0];
+    return ativo ? num(ativo.preco) : num((loja || {}).planoPreco);
+  }
   function planoLabel(p) {
     return { sem_plano: "Liberado sem vencimento (sem plano)",
       liberado: "Liberado sem vencimento", trial: "Em teste grátis", ativo: "Ativa",
@@ -962,7 +992,7 @@ window.CATALOGO_CONFIG = {
         aberto: true, pixChave: "", catalogoAtivo: false, fotoPerfil: "",
         temaCatalogo: "", estiloCatalogo: "", corCatalogo: "",
         codigoPareamento: codigo, ownerUid: s.uid, createdAtMillis: now,
-        planoStatus: "trial", planoNome: "Teste grátis", planoPreco: 0,
+        planoStatus: "trial", planoNome: "Teste grátis", planoPreco: 0, planoDesconto: 0,
         planoInicioMillis: now, planoVencimentoMillis: trialFim, trialFimMillis: trialFim
       };
       // Transição segura: regras antigas (v1.7, teste até 8 dias) recusam
@@ -976,7 +1006,8 @@ window.CATALOGO_CONFIG = {
       }).then(function () {
         var espelho = Object.assign({}, perfilNovo);
         delete espelho.codigoPareamento; delete espelho.planoNome;
-        delete espelho.planoPreco; delete espelho.planoInicioMillis;
+        delete espelho.planoPreco; delete espelho.planoDesconto;
+        delete espelho.planoInicioMillis;
         delete espelho.createdAtMillis;
         espelho.updatedAtMillis = now;
         return updateDoc("catalogos", s.uid, espelho).catch(function () {});
@@ -2417,13 +2448,26 @@ window.CATALOGO_CONFIG = {
         ? "<br>Sem data de vencimento — não precisa renovar."
         : (texto(p.planoNome) ? " — " + esc(p.planoNome) : "") +
           (num(p.planoPreco) ? " — " + brl(num(p.planoPreco)) : "")) +
+      (planoDesconto(p) ? "<br><strong>Desconto na renovação: −" + brl(planoDesconto(p)) +
+        " (só para a sua loja)</strong>" : "") +
       (venc ? "<br>" + (estado === "trial" ? "Teste até " : "Vencimento: ") + esc(dataLabel(venc)) : "") + "</p>" +
       (ativos.length
         ? '<div class="grid">' + ativos.map(function (plano) {
+            var desconto = planoDesconto(p);
+            var cobre = desconto > 0 && descontoCobrePlano(plano.preco, desconto);
+            var precoHtml = desconto > 0 && !cobre
+              ? '<p class="price">De ' + brl(num(plano.preco)) + " por " +
+                brl(valorFinalRenovacao(plano.preco, desconto)) + " • " + num(plano.dias) + " dias</p>" +
+                '<p class="muted">Desconto de ' + brl(descontoAplicado(plano.preco, desconto)) +
+                " só para a sua loja.</p>"
+              : '<p class="price">' + brl(num(plano.preco)) + " • " + num(plano.dias) + " dias</p>";
             return '<article class="card" style="margin:0"><strong>' + esc(plano.nome) + "</strong>" +
-              '<p class="price">' + brl(num(plano.preco)) + " • " + num(plano.dias) + " dias</p>" +
+              precoHtml +
+              (cobre ? '<p class="muted">Seu desconto cobre este plano inteiro, então não há Pix ' +
+                "para gerar. Fale com o suporte para liberar seu acesso.</p>" : "") +
               (plano.descricao ? '<p class="muted">' + esc(plano.descricao) + "</p>" : "") +
-              '<button class="btn btn-amarelo btn-bloco" data-renovar="' + esc(plano.id) + '">Renovar com Pix</button></article>';
+              '<button class="btn btn-amarelo btn-bloco" data-renovar="' + esc(plano.id) + '"' +
+              (cobre ? " disabled" : "") + ">Renovar com Pix</button></article>";
           }).join("") + "</div>"
         : '<p class="muted">Nenhum plano de renovação disponível no momento.</p>') +
       '<button class="btn btn-bloco" id="btn-suporte" style="margin-top:1rem">Falar com suporte / ADM</button></section>' +
@@ -2560,10 +2604,24 @@ window.CATALOGO_CONFIG = {
     tokenFresco().then(function (token) {
       return httpJson("POST", servidor + "/criar-pagamento", { planoId: planoId }, token);
     }).then(function (r) {
+      var plano = planosVenda.find(function (x) { return x.id === planoId; }) || {};
+      var desconto = planoDesconto(perfil);
+      if (desconto > 0 && !(num(r.descontoAplicado) > 0) &&
+          Math.abs(num(r.valor) - num(plano.preco)) <= 0.01) {
+        // Servidor antigo gerou o Pix sem o desconto: não mostra o QR.
+        fecharModal();
+        alert("O servidor de pagamentos ainda está na versão antiga e gerou este Pix sem " +
+          "o seu desconto de " + brl(desconto) + ". Não pague este Pix. Fale com o suporte " +
+          "para atualizar o servidor e gerar um novo com o valor certo.");
+        return;
+      }
       var qr = texto(r.qrCodeBase64 || r.qr_code_base64);
       var copia = texto(r.qrCode || r.qr_code);
       modal("Pague com Pix para renovar",
-        "<p><strong>" + esc(r.planoNome || "Plano") + "</strong> — " + brl(num(r.valor)) +
+        "<p><strong>" + esc(r.planoNome || "Plano") + "</strong> — " +
+        (num(r.descontoAplicado) > 0
+          ? "de " + brl(num(r.valorPlano) || num(plano.preco)) + " por " + brl(num(r.valor))
+          : brl(num(r.valor))) +
         " • " + num(r.dias) + " dias</p>" +
         (qr ? '<img class="qr" alt="QR Code Pix" src="data:image/png;base64,' + esc(qr) + '">' : "") +
         campo("Pix copia e cola", '<textarea id="pix-copia" readonly rows="4">' + esc(copia) + "</textarea>") +
@@ -2611,7 +2669,8 @@ window.CATALOGO_CONFIG = {
     var estados = adminLojas.map(function (l) { return planoEstado(l); });
     var receita = adminLojas.reduce(function (s, l) {
       // Liberado sem vencimento não conta na receita mensal.
-      return s + (planoEstado(l) === "ativo" ? num(l.planoPreco) : 0);
+      return s + (planoEstado(l) === "ativo"
+        ? valorFinalRenovacao(l.planoPreco, planoDesconto(l)) : 0);
     }, 0);
     var liberadas = estados.filter(function (e) {
       return e === "liberado" || e === "sem_plano";
@@ -2636,6 +2695,17 @@ window.CATALOGO_CONFIG = {
           (liberado ? "<br>Sem vencimento e sem cobrança mensal."
             : (texto(l.planoNome) ? " — " + esc(l.planoNome) : "") +
               (num(l.planoPreco) ? " — " + brl(num(l.planoPreco)) : "") +
+              (planoDesconto(l)
+                ? "<br><strong>Desconto na renovação: −" + brl(planoDesconto(l)) +
+                  " (só esta loja)</strong>" +
+                  (precoPlanoPrincipal(l) > 0
+                    ? (descontoCobrePlano(precoPlanoPrincipal(l), planoDesconto(l))
+                        ? " — cobre o plano de " + brl(precoPlanoPrincipal(l)) +
+                          " (Pix recusado; use plano liberado)"
+                        : " — no plano de " + brl(precoPlanoPrincipal(l)) + " paga " +
+                          brl(valorFinalRenovacao(precoPlanoPrincipal(l), planoDesconto(l))))
+                    : "")
+                : "") +
               (venc ? "<br>Vencimento: " + esc(dataLabel(venc)) : "")) + "</p>" +
           (l.slug ? '<p class="link-box small">' + esc(linkCatalogo(l.slug)) + "</p>" : "") +
           '<label class="check"><input type="checkbox" data-liberado="' + esc(l.id) + '"' +
@@ -2717,7 +2787,7 @@ window.CATALOGO_CONFIG = {
         planoStatus: "ativo",
         planoNome: (!texto(loja.planoNome) || texto(loja.planoNome) === "Teste grátis")
           ? "Liberado" : loja.planoNome,
-        planoPreco: num(loja.planoPreco),
+        planoPreco: num(loja.planoPreco), planoDesconto: planoDesconto(loja),
         planoInicioMillis: num(loja.planoInicioMillis) || now,
         planoVencimentoMillis: 0, trialFimMillis: 0
       });
@@ -2728,7 +2798,7 @@ window.CATALOGO_CONFIG = {
         "O vencimento de antes de liberar não volta.")) return;
     return salvarPlanoLoja(loja, {
       planoStatus: "ativo", planoNome: texto(loja.planoNome),
-      planoPreco: num(loja.planoPreco),
+      planoPreco: num(loja.planoPreco), planoDesconto: planoDesconto(loja),
       planoInicioMillis: num(loja.planoInicioMillis),
       planoVencimentoMillis: now, trialFimMillis: 0
     });
@@ -2859,20 +2929,45 @@ window.CATALOGO_CONFIG = {
     }
     if (acao === "editar") {
       formAberto = true;
-      $("main").innerHTML = titulo("Editar plano — " + (loja.nome || "loja"), "Nome e preço mensal do plano desta loja.") +
+      $("main").innerHTML = titulo("Editar plano — " + (loja.nome || "loja"), "Nome, preço mensal e desconto desta loja.") +
         '<form id="form-plano-loja" class="card">' +
         campo("Nome do plano", '<input id="al-nome" value="' + esc(loja.planoNome || "") + '">') +
         campo("Preço mensal (R$)", '<input id="al-preco" inputmode="decimal" value="' + esc(moneyInput(loja.planoPreco)) + '">') +
+        campo("Desconto na renovação (R$) — só esta loja",
+          '<input id="al-desconto" inputmode="decimal" value="' + esc(moneyInput(planoDesconto(loja))) + '">' +
+          '<p class="muted small" id="al-desconto-exemplo"></p>' +
+          '<p class="muted small">Vale só para esta loja: não muda os planos nem as outras lojas. ' +
+          "Deixe 0 para remover.</p>") +
         '<div class="row"><button class="btn" type="button" id="al-voltar">Voltar</button>' +
         '<button class="btn btn-primario" type="submit">Salvar</button></div></form>';
+      function atualizarExemploDesconto() {
+        var desconto = planoDesconto({ planoDesconto: parseMoney($("al-desconto").value) });
+        var base = precoPlanoPrincipal(loja) || parseMoney($("al-preco").value);
+        var el = $("al-desconto-exemplo");
+        if (!el) return;
+        el.textContent = !desconto
+          ? "Sem desconto: esta loja paga o preço cheio do plano."
+          : base > 0 && descontoCobrePlano(base, desconto)
+            ? "Atenção: o desconto cobre o plano de " + brl(base) +
+              " — a renovação Pix será recusada. Para loja grátis, use o plano liberado."
+            : base > 0
+              ? "Exemplo: plano de " + brl(base) + " − desconto de " + brl(desconto) +
+                " = esta loja paga " + brl(valorFinalRenovacao(base, desconto)) + " na renovação."
+              : "Desconto de " + brl(desconto) + " aplicado só na renovação desta loja.";
+      }
+      $("al-preco").addEventListener("input", atualizarExemploDesconto);
+      $("al-desconto").addEventListener("input", atualizarExemploDesconto);
+      atualizarExemploDesconto();
       $("al-voltar").onclick = function () { formAberto = false; render(); };
       $("form-plano-loja").onsubmit = function (ev) {
         ev.preventDefault();
         updateDoc("estabelecimentos", loja.id, {
-          planoNome: texto($("al-nome").value), planoPreco: parseMoney($("al-preco").value)
+          planoNome: texto($("al-nome").value), planoPreco: parseMoney($("al-preco").value),
+          planoDesconto: planoDesconto({ planoDesconto: parseMoney($("al-desconto").value) })
         }).then(function () {
           loja.planoNome = texto($("al-nome").value);
           loja.planoPreco = parseMoney($("al-preco").value);
+          loja.planoDesconto = planoDesconto({ planoDesconto: parseMoney($("al-desconto").value) });
           toast("Plano salvo."); formAberto = false; render();
         }).catch(function (e) { alert(erroAmigavel(e)); });
       };
@@ -2881,7 +2976,7 @@ window.CATALOGO_CONFIG = {
     if (acao === "suspender") {
       if (!confirm("Suspender " + (loja.nome || "esta loja") + "? O catálogo para de receber pedidos.")) return;
       return salvarPlanoLoja(loja, {
-        planoStatus: "suspenso", planoNome: texto(loja.planoNome), planoPreco: num(loja.planoPreco),
+        planoStatus: "suspenso", planoNome: texto(loja.planoNome), planoPreco: num(loja.planoPreco), planoDesconto: planoDesconto(loja),
         planoInicioMillis: num(loja.planoInicioMillis), planoVencimentoMillis: venc,
         trialFimMillis: num(loja.trialFimMillis)
       });
@@ -2891,6 +2986,7 @@ window.CATALOGO_CONFIG = {
           !confirm("Esta loja está ativa/liberada. Trocar por 30 dias de teste grátis?")) return;
       return salvarPlanoLoja(loja, {
         planoStatus: "trial", planoNome: "Teste grátis", planoPreco: 0,
+        planoDesconto: planoDesconto(loja),
         planoInicioMillis: now, planoVencimentoMillis: now + TRIAL_DIAS * DIA, trialFimMillis: now + TRIAL_DIAS * DIA
       });
     }
@@ -2899,7 +2995,7 @@ window.CATALOGO_CONFIG = {
       return salvarPlanoLoja(loja, {
         planoStatus: eraTrial ? "trial" : "ativo",
         planoNome: texto(loja.planoNome) || (eraTrial ? "Teste grátis" : "Mensal"),
-        planoPreco: num(loja.planoPreco),
+        planoPreco: num(loja.planoPreco), planoDesconto: planoDesconto(loja),
         planoInicioMillis: num(loja.planoInicioMillis) || now,
         planoVencimentoMillis: venc, trialFimMillis: num(loja.trialFimMillis)
       });
@@ -2907,7 +3003,7 @@ window.CATALOGO_CONFIG = {
     salvarPlanoLoja(loja, {
       planoStatus: "ativo",
       planoNome: (!texto(loja.planoNome) || texto(loja.planoNome) === "Teste grátis") ? "Mensal" : loja.planoNome,
-      planoPreco: num(loja.planoPreco),
+      planoPreco: num(loja.planoPreco), planoDesconto: planoDesconto(loja),
       planoInicioMillis: num(loja.planoInicioMillis) || now,
       planoVencimentoMillis: Math.max(now, venc) + 30 * DIA,
       trialFimMillis: num(loja.trialFimMillis)
