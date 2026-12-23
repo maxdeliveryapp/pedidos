@@ -156,6 +156,13 @@ td,th{padding:.45rem .3rem;border-bottom:1px solid #223145;text-align:left;verti
   #area-impressao .imp-itens-texto{white-space:pre-line}
 }
 
+/* ícone pequeno do WhatsApp no card da loja (Admin) */
+.loja-topo{display:flex;align-items:center;gap:.6rem}
+.loja-topo strong{flex:1;min-width:0}
+.wa-icone{flex:0 0 auto;width:38px;height:38px;border:0;border-radius:50%;background:#1fa855;display:grid;place-items:center;padding:0}
+.wa-icone:hover{filter:brightness(1.12)}
+.wa-icone-off{background:var(--card2);opacity:.55}
+
 </style>
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Crect width='100' height='100' rx='22' fill='%2300c2a8'/%3E%3Ctext x='50' y='68' font-size='54' text-anchor='middle' fill='%230b0f14' font-family='sans-serif' font-weight='bold'%3EM%3C/text%3E%3C/svg%3E">
 </head>
@@ -1457,6 +1464,29 @@ window.CATALOGO_CONFIG = {
     if (assinante.length === 8 && assinante[0] < "2") return null;
     return "55" + d;
   }
+  // Link direto para a conversa no WhatsApp, SEM mensagem pronta
+  // (v1.29, ícone no Admin ao lado de cada loja), igual ao app
+  // (linkWhatsAppSemMensagem). Null = telefone ausente/inválido.
+  // É o telefone da própria loja, não o WhatsApp de suporte.
+  function linkWhatsAppSemMensagem(telefone) {
+    var numero = normalizarTelefoneClienteBR(telefone);
+    return numero ? "https://wa.me/" + numero : null;
+  }
+  // Ícone pequeno do WhatsApp (desenho próprio: balão com telefone,
+  // verde) para o card da loja no Admin. Sem telefone válido, vem
+  // apagado e o clique só avisa (data-admin="whatsapp").
+  function iconeWhatsAppLoja(l) {
+    var link = linkWhatsAppSemMensagem(l.telefone);
+    var svg = '<svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true">' +
+      '<path fill="#fff" d="M12 3.5a8.5 8.5 0 0 0-7.3 12.8L3.5 20.5l4.3-1.1A8.5 8.5 0 1 0 12 3.5z"/>' +
+      '<path fill="#1fa855" d="M9.2 8.1c.2-.5 1-.6 1.3-.1l.6 1c.2.3.1.7-.1.9l-.4.4c.5 1 1.3 1.8 2.3 2.3l.4-.4c.2-.2.6-.3.9-.1l1 .6c.5.3.4 1.1-.1 1.3-2.4 1-6.9-3.5-5.9-5.9z"/></svg>';
+    return '<button type="button" class="wa-icone' + (link ? "" : " wa-icone-off") +
+      '" data-admin="whatsapp" data-loja="' + esc(l.id) + '"' +
+      ' title="' + (link ? "Falar com esta loja no WhatsApp"
+        : "Esta loja não tem telefone/WhatsApp válido cadastrado") + '"' +
+      ' aria-label="Falar com ' + esc(l.nome || "esta loja") + ' no WhatsApp">' +
+      svg + "</button>";
+  }
   // "R$ 59,90" com o mesmo arredondamento do app (centavos).
   function moneyMsg(v) {
     var centavos = Math.round(num(v) * 100);
@@ -2689,8 +2719,9 @@ window.CATALOGO_CONFIG = {
       '<div class="grid">' + adminLojas.map(function (l) {
         var liberado = planoLiberadoLigado(l);
         var venc = liberado ? 0 : (num(l.planoVencimentoMillis) || num(l.trialFimMillis));
-        return '<article class="card"><strong>' + esc(l.nome || "Loja") + "</strong>" +
-          '<p class="muted small">' + esc(l.telefone || "") + "</p>" +
+        return '<article class="card"><div class="loja-topo"><strong>' +
+          esc(l.nome || "Loja") + "</strong>" + iconeWhatsAppLoja(l) + "</div>" +
+          '<p class="muted small">' + esc(l.telefone || "Telefone não cadastrado") + "</p>" +
           "<p><strong>" + esc(planoLabel(l)) + "</strong>" +
           (liberado ? "<br>Sem vencimento e sem cobrança mensal."
             : (texto(l.planoNome) ? " — " + esc(l.planoNome) : "") +
@@ -2922,6 +2953,22 @@ window.CATALOGO_CONFIG = {
   function adminAcao(acao, loja) {
     var now = Date.now(), venc = num(loja.planoVencimentoMillis);
     if (acao === "excluir-loja") return confirmarExcluirLoja(loja);
+    if (acao === "whatsapp") {
+      // Ícone do Admin (v1.29): abre a conversa com a loja, sem
+      // mensagem pronta. Sem telefone válido, só avisa.
+      var linkWhats = linkWhatsAppSemMensagem(loja.telefone);
+      if (!linkWhats) {
+        return alert("Esta loja não tem telefone/WhatsApp válido cadastrado.");
+      }
+      if (DEMO) {
+        return alert("WhatsApp da loja (demonstração)\n\n" +
+          "Na demonstração nenhum número real é aberto. O clique abriria " +
+          "a conversa com " + (loja.nome || "esta loja") + " (" +
+          texto(loja.telefone) + "), sem mensagem pronta.");
+      }
+      window.open(linkWhats, "_blank", "noopener");
+      return;
+    }
     if (acao === "copiar") {
       navigator.clipboard.writeText(linkCatalogo(loja.slug))
         .then(function () { toast("Link copiado."); });
