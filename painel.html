@@ -1293,12 +1293,36 @@ window.CATALOGO_CONFIG = {
       }
     });
   }
-  function escolherMotoboy() {
+  // Escolhe o motoboy do despacho "Com aplicativo": 1 vinculado =
+  // direto; vários = seletor; nenhum = aviso claro, com a alternativa
+  // "Sem aplicativo" (resolve { semAplicativo: true }) quando
+  // comAlternativaSem, ou enviar mesmo assim aguardando cadastro
+  // (broadcast, como sempre).
+  function escolherMotoboy(comAlternativaSem) {
     var vinculados = motoboys.filter(function (m) { return m.vinculado !== false; });
     if (!vinculados.length) {
-      return Promise.resolve(confirm("Nenhum motoboy vinculado. Enviar mesmo assim? " +
-        "A comanda fica aguardando e aparece para o motoboy quando ele se cadastrar.")
-        ? { id: "", nome: "" } : null);
+      return new Promise(function (resolve) {
+        modal("Nenhum motoboy vinculado",
+          '<p class="muted">Ainda não há motoboy cadastrado com o código da loja, ' +
+          "então não há para quem enviar no aplicativo.</p>" +
+          (comAlternativaSem
+            ? '<button class="btn btn-laranja btn-bloco" style="margin-bottom:.5rem" data-sem-moto="sem">Sem aplicativo (sair pela loja)</button>'
+            : "") +
+          '<button class="btn btn-bloco" style="margin-bottom:.5rem" data-sem-moto="enviar">Enviar mesmo assim</button>' +
+          '<p class="muted small">Enviar mesmo assim: a comanda fica aguardando e ' +
+          "aparece para o motoboy quando ele se cadastrar.</p>" +
+          '<button class="btn btn-bloco" data-sem-moto="voltar">Voltar</button>',
+          function (box) {
+            box.querySelectorAll("[data-sem-moto]").forEach(function (b) {
+              b.onclick = function () {
+                fecharModal();
+                var opcao = b.getAttribute("data-sem-moto");
+                resolve(opcao === "sem" ? { semAplicativo: true }
+                  : opcao === "enviar" ? { id: "", nome: "" } : null);
+              };
+            });
+          });
+      });
     }
     if (vinculados.length === 1) {
       return Promise.resolve({ id: vinculados[0].id, nome: texto(vinculados[0].nome) });
@@ -1339,6 +1363,120 @@ window.CATALOGO_CONFIG = {
     if (!c || ehRetirada(c)) return false;
     return ["novo", "aceito", "em_preparo", "pronto"].indexOf(c.status) >= 0;
   }
+  // Despacho com/sem aplicativo (v1.26), igual ao app (EntregaLogic):
+  // o botão principal "Enviar para o motoboy" aparece em entrega
+  // ainda na loja (novo/aceito/em preparo/pronto) e abre a janela
+  // Com/Sem aplicativo; "Com aplicativo" só libera no pronto (antes
+  // a janela explica), "Sem aplicativo" vale nos quatro estados,
+  // como o antigo botão solto "Saiu para entrega" (que saiu do
+  // detalhe). Plano vencido/suspenso bloqueia os dois caminhos.
+  function podeDespachar(c) { return podeSaiuParaEntrega(c); }
+  function comAplicativoDisponivel(c) {
+    return !!c && !ehRetirada(c) && c.status === "pronto";
+  }
+  function janelaDespacho(comDisponivel, textoCom, textoSem, aoCom, aoSem) {
+    modal("Enviar para o motoboy",
+      '<p class="muted">Como este pedido vai sair?</p>' +
+      '<button class="btn btn-laranja btn-bloco" id="desp-com"' +
+      (comDisponivel ? "" : ' disabled style="opacity:.45"') +
+      ">Com aplicativo</button>" +
+      '<p class="muted small">' + esc(comDisponivel ? textoCom
+        : "Disponível quando o pedido ficar pronto: aí a comanda vai " +
+          "para o aplicativo do motoboy.") + "</p>" +
+      '<button class="btn btn-amarelo btn-bloco" id="desp-sem">Sem aplicativo</button>' +
+      '<p class="muted small">' + esc(textoSem) + "</p>" +
+      '<button class="btn btn-bloco" id="desp-voltar">Voltar</button>',
+      function (box) {
+        box.querySelector("#desp-com").onclick = function () {
+          fecharModal(); aoCom();
+        };
+        box.querySelector("#desp-sem").onclick = function () {
+          fecharModal(); aoSem();
+        };
+        box.querySelector("#desp-voltar").onclick = fecharModal;
+      });
+  }
+  // Notificar o cliente pelo WhatsApp (v1.26), igual ao app
+  // (NotificarClienteLogic): retirada pronta (código de 4 dígitos em
+  // destaque), delivery pronto (já vai sair) e delivery em entrega
+  // (enviado/aguardando/aceita/a caminho, com aplicativo ou saiu
+  // pela loja). Nos demais estados o botão não aparece. Tocar só
+  // abre o WhatsApp com a mensagem pronta; quem envia é a loja.
+  function notificarClienteContexto(c) {
+    if (!c) return null;
+    if (ehRetirada(c)) return c.status === "pronto" ? "retirada_pronta" : null;
+    if (c.status === "pronto") return "delivery_pronto";
+    if (["enviado_motoboy", "aguardando", "aceita", "a_caminho"]
+        .indexOf(c.status) >= 0) return "delivery_saiu";
+    return null;
+  }
+  // Telefone BR do cliente para o wa.me: "55" + DDD + número, só
+  // dígitos; aceita com/sem 55 (e 00 internacional). Null = ausente/
+  // inválido (a tela avisa e não abre nada). Mesma validação do app.
+  function normalizarTelefoneClienteBR(bruto) {
+    var d = soDigitos(bruto);
+    if (d.indexOf("00") === 0) d = d.slice(2);
+    if ((d.length === 12 || d.length === 13) && d.indexOf("55") === 0) {
+      d = d.slice(2);
+    }
+    if (d.length !== 10 && d.length !== 11) return null;
+    if (d[0] === "0" || d[1] === "0") return null;
+    var assinante = d.slice(2);
+    if (assinante.length === 9 && assinante[0] !== "9") return null;
+    if (assinante.length === 8 && assinante[0] < "2") return null;
+    return "55" + d;
+  }
+  function mensagemNotificarCliente(c, lojaNome) {
+    var contexto = notificarClienteContexto(c);
+    var cliente = texto(c.clienteNome), loja = texto(lojaNome);
+    var msg = (cliente ? "Olá, " + cliente + "!" : "Olá!") +
+      (loja ? " Aqui é da " + loja + "." : " Aqui é da loja.") + "\n\n";
+    var pedido = "Seu pedido " + codigoPedidoNumerico(c.id);
+    if (contexto === "retirada_pronta") {
+      msg += pedido + " está pronto para retirar! 🎉";
+      if (/^[0-9]{4}$/.test(texto(c.codigoRetirada))) {
+        msg += "\n\n🔑 Código de retirada: *" + texto(c.codigoRetirada) + "*" +
+          "\nInforme esse código no balcão para retirar.";
+      } else {
+        msg += "\n\nInforme seu nome no balcão para retirar.";
+      }
+    } else if (contexto === "delivery_pronto") {
+      msg += pedido + " está pronto e já vai sair para entrega! 🛵";
+    } else {
+      msg += pedido + " saiu para entrega! 🛵";
+    }
+    var itens = texto(itensTexto(c));
+    if (itens) msg += "\n\nItens:\n" + itens;
+    if (num(c.total) > 0) {
+      // Mesmo formato do app ("R$ 59,90", sem espaço inseparável).
+      msg += "\n\nTotal: R$ " + num(c.total).toFixed(2).replace(".", ",");
+    }
+    msg += contexto === "retirada_pronta"
+      ? "\n\nObrigado pela preferência!"
+      : "\n\nLogo ele chega aí. Se precisar, responda por aqui.";
+    return msg;
+  }
+  function notificarClienteWhatsApp(c) {
+    if (!notificarClienteContexto(c)) return;
+    var numero = normalizarTelefoneClienteBR(c.clienteTelefone);
+    if (!numero) {
+      return alert("Telefone do cliente inválido.\n\nEste pedido não tem um " +
+        "telefone/WhatsApp válido do cliente" +
+        (texto(c.clienteTelefone) ? ' ("' + texto(c.clienteTelefone) + '").'
+          : " (campo vazio).") +
+        "\n\nConfira o número com DDD (ex.: 11 99999-0000) e tente de novo. " +
+        "Nada foi aberto nem enviado.");
+    }
+    var mensagem = mensagemNotificarCliente(c,
+      texto(perfil && perfil.nome) || texto(session && session.nome));
+    if (DEMO) {
+      return alert("Notificar cliente no WhatsApp (demonstração)\n\n" +
+        "Na demonstração nenhum número real é aberto. " +
+        "A mensagem pronta seria:\n\n" + mensagem);
+    }
+    window.open("https://wa.me/" + numero + "?text=" +
+      encodeURIComponent(mensagem), "_blank", "noopener");
+  }
   function renderDetalhePedido() {
     var c = comandas.find(function (x) { return x.id === detalheId; });
     if (!c) { detalheId = null; return renderPedidos(); }
@@ -1352,8 +1490,15 @@ window.CATALOGO_CONFIG = {
       acoes += '<button class="btn btn-verde" data-acao="retirar">Concluir retirada (código ' +
         esc(c.codigoRetirada || "—") + ")</button>";
     }
-    if (c.status === "pronto" && !ehRetirada(c)) acoes += '<button class="btn btn-laranja" data-acao="enviar">Enviar para o motoboy</button>';
-    if (podeSaiuParaEntrega(c)) acoes += '<button class="btn btn-laranja" data-acao="saiu">Saiu para entrega</button>';
+    // Botão principal de despacho: abre a janela Com/Sem aplicativo
+    // (o antigo botão solto "Saiu para entrega" saiu do detalhe).
+    if (podeDespachar(c)) acoes += '<button class="btn btn-laranja" data-acao="enviar">Enviar para o motoboy</button>';
+    // Notificar o cliente no WhatsApp: só retirada pronta, delivery
+    // pronto ou em entrega (mensagem pronta; a loja envia lá dentro).
+    if (notificarClienteContexto(c)) {
+      acoes += '<button class="btn" style="background:#128C4B;color:#fff" ' +
+        'data-acao="notificar">Notificar cliente no WhatsApp</button>';
+    }
     if (podeMarcarEntregue(c)) acoes += '<button class="btn btn-verde" data-acao="entregue">\u2713 Entregue</button>';
     // Imprimir vale para qualquer estado/tipo, inclusive finalizado.
     acoes += '<button class="btn" data-acao="imprimir">Imprimir comanda</button>';
@@ -1401,6 +1546,11 @@ window.CATALOGO_CONFIG = {
       b.onclick = function () {
         var acao = b.getAttribute("data-acao");
         var loc = $("d-localizador") ? texto($("d-localizador").value) : texto(c.localizador);
+        if (acao === "notificar") {
+          // Só abre o WhatsApp do cliente com a mensagem pronta (não
+          // despacha nem grava nada; plano vencido não bloqueia).
+          return notificarClienteWhatsApp(c);
+        }
         if (acao === "imprimir") {
           // Imprime com o localizador como está na tela, mesmo sem salvar.
           return escolherLarguraBobina(Object.assign({}, c, { localizador: loc }));
@@ -1450,21 +1600,35 @@ window.CATALOGO_CONFIG = {
           // manual seguem bloqueados com plano vencido/suspenso.
           return;
         } else if (acao === "enviar") {
-          escolherMotoboy().then(function (m) {
-            if (!m) return;
-            atualizarComanda(c, { status: "enviado_motoboy", motoboyId: m.id || null,
-              motoboyNome: m.nome, localizador: loc }, "Comanda enviada para o motoboy.");
-          });
-        } else if (acao === "saiu") {
-          // Despachar pela loja: plano vencido/suspenso já bloqueou acima,
-          // igual a enviar ao motoboy. Depois, ✓ Entregue conclui normal.
-          if (!confirm("Marcar que o pedido saiu para entrega (sem motoboy)?\n\n" +
-              "O cliente vê \"Saiu para entrega\" no acompanhamento. " +
-              "Quando chegar, toque em ✓ Entregue.")) return;
-          pararSom();
-          atualizarComanda(c, { status: "a_caminho", saiuPorLoja: true,
-            motoboyId: "", motoboyNome: "", saiuEmMillis: Date.now(),
-            localizador: loc }, "Pedido saiu para entrega (sem motoboy).");
+          // Janela Com/Sem aplicativo. Plano vencido/suspenso já
+          // bloqueou acima, para os dois caminhos. Com aplicativo só
+          // no pronto (antes a janela explica); sem aplicativo mantém
+          // a confirmação de sempre e depois ✓ Entregue conclui.
+          var sairSemAplicativo = function () {
+            if (!confirm("Marcar que o pedido saiu para entrega (sem motoboy)?\n\n" +
+                "O cliente vê \"Saiu para entrega\" no acompanhamento. " +
+                "Quando chegar, toque em ✓ Entregue.")) return;
+            pararSom();
+            atualizarComanda(c, { status: "a_caminho", saiuPorLoja: true,
+              motoboyId: "", motoboyNome: "", saiuEmMillis: Date.now(),
+              localizador: loc }, "Pedido saiu para entrega (sem motoboy).");
+          };
+          janelaDespacho(comAplicativoDisponivel(c),
+            "A comanda vai para o aplicativo do motoboy.",
+            "O pedido sai para entrega pela própria loja, sem motoboy. " +
+              "Depois é só marcar \"✓ Entregue\".",
+            function () {
+              pararSom();
+              escolherMotoboy(true).then(function (m) {
+                if (!m) return;
+                if (m.semAplicativo) return sairSemAplicativo();
+                atualizarComanda(c, { status: "enviado_motoboy",
+                  motoboyId: m.id || null, motoboyNome: m.nome,
+                  saiuPorLoja: false, saiuEmMillis: 0, localizador: loc },
+                  "Comanda enviada para o motoboy.");
+              });
+            },
+            sairSemAplicativo);
         }
       };
     });
@@ -1625,7 +1789,7 @@ window.CATALOGO_CONFIG = {
     var ativos = bairros.filter(function (b) { return b.ativo !== false; });
     var bairroEscolhido = null; // {id, nome, taxa} escolhido na janela
     $("main").innerHTML = titulo("Nova comanda manual",
-        "Entrega vai direto para o motoboy; retirada gera código para o balcão.") +
+        "Entrega: ao enviar, escolha com aplicativo (motoboy) ou sem aplicativo (sai pela loja); retirada gera código para o balcão.") +
       '<form id="form-comanda" class="card">' +
       campo("Tipo do pedido",
         '<select id="n-tipo"><option value="entrega">Entrega (motoboy)</option>' +
@@ -1737,14 +1901,16 @@ window.CATALOGO_CONFIG = {
         alert("Informe o endereço de entrega, ou escolha Retirada no local.");
         return;
       }
-      var salvar = function (m) {
+      // semAplicativo: comanda manual já nasce "saiu para entrega"
+      // pela loja (a_caminho + saiuPorLoja), igual ao app.
+      var salvar = function (m, semAplicativo) {
         var now = Date.now(), subtotal = parseMoney($("n-valor").value);
         var taxa = retirada ? 0 : parseMoney($("n-taxa").value);
         var codigo = retirada ? gerarCodigoRetirada() : "";
         createDoc("comandas", null, {
           estabelecimentoId: session.uid,
-          motoboyId: retirada ? null : (m.id || null),
-          motoboyNome: retirada ? "" : m.nome,
+          motoboyId: retirada || semAplicativo ? null : (m.id || null),
+          motoboyNome: retirada || semAplicativo ? "" : m.nome,
           clienteNome: texto($("n-cliente").value), clienteTelefone: texto($("n-telefone").value),
           endereco: retirada ? "" : texto($("n-endereco").value),
           complemento: retirada ? "" : texto($("n-complemento").value),
@@ -1756,7 +1922,10 @@ window.CATALOGO_CONFIG = {
           observacoes: texto($("n-obs").value),
           localizador: retirada ? "" : texto($("n-localizador").value),
           tipoEntrega: retirada ? "retirada" : "entrega", codigoRetirada: codigo,
-          status: retirada ? "aceito" : "enviado_motoboy",
+          status: retirada ? "aceito"
+            : semAplicativo ? "a_caminho" : "enviado_motoboy",
+          saiuPorLoja: !!semAplicativo,
+          saiuEmMillis: semAplicativo ? now : 0, entreguePor: "",
           createdAtMillis: now, updatedAtMillis: now,
           acceptedAtMillis: now, deliveredAtMillis: 0, createdBy: session.uid
         }).then(function () {
@@ -1765,6 +1934,9 @@ window.CATALOGO_CONFIG = {
             filtroPedidos = "aceitos";
             alert("Código de retirada: " + codigo +
               "\nInforme este código ao cliente. Ele deve dizê-lo no balcão para retirar o pedido.");
+          } else if (semAplicativo) {
+            toast("Saiu para entrega (sem motoboy).");
+            filtroPedidos = "andamento"; // saiu pela loja fica em andamento
           } else {
             toast("Comanda enviada para o motoboy.");
             filtroPedidos = "motoboy";
@@ -1772,8 +1944,24 @@ window.CATALOGO_CONFIG = {
           return atualizar(false);
         }).catch(function (e) { alert(erroAmigavel(e)); });
       };
-      if (retirada) salvar({ id: "", nome: "" });
-      else escolherMotoboy().then(function (m) { if (m) salvar(m); });
+      if (retirada) salvar({ id: "", nome: "" }, false);
+      else {
+        // Mesma janela do detalhe: com aplicativo escolhe o motoboy
+        // (inclusive o aviso sem motoboy, com alternativa sem
+        // aplicativo); sem aplicativo já sai pela loja.
+        janelaDespacho(true,
+          "A comanda vai para o aplicativo do motoboy.",
+          "O pedido já sai para entrega pela própria loja, sem " +
+            "motoboy. Depois é só marcar \"✓ Entregue\".",
+          function () {
+            escolherMotoboy(true).then(function (m) {
+              if (!m) return;
+              if (m.semAplicativo) salvar({ id: "", nome: "" }, true);
+              else salvar(m, false);
+            });
+          },
+          function () { salvar({ id: "", nome: "" }, true); });
+      }
     };
   }
 

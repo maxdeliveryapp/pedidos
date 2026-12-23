@@ -484,6 +484,81 @@ body[data-tema="escuro"] .categoria-titulo-promo,
 body[data-tema="escuro"] .promocao-contagem,
 body[data-tema="escuro"] .produto-preco-promo { color: #fb923c; }
 
+/* ---------- aba "Meu pedido" (pedido salvo neste navegador) ---------- */
+.abas-principais {
+  position: sticky; top: .6rem; z-index: 15;
+  display: flex; gap: .4rem;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  box-shadow: var(--shadow);
+  padding: .35rem;
+  margin-bottom: 1rem;
+}
+.abas-principais[hidden] { display: none; }
+.aba-btn {
+  flex: 1 1 0;
+  border: 0; border-radius: 999px;
+  background: transparent; color: var(--muted);
+  font: inherit; font-weight: 700; font-size: .98rem;
+  padding: .65rem .8rem; cursor: pointer;
+  display: inline-flex; align-items: center; justify-content: center; gap: .45rem;
+}
+.aba-btn.aba-ativa { background: var(--accent); color: #fff; }
+.aba-badge {
+  min-width: 1.35rem; height: 1.35rem;
+  padding: 0 .35rem; border-radius: 999px;
+  background: var(--erro); color: #fff;
+  font-size: .8rem; font-weight: 800; line-height: 1.35rem;
+  text-align: center;
+}
+.aba-badge[hidden] { display: none; }
+.meu-pedido-nota { margin: 0 0 .4rem; font-size: .92rem; }
+.meu-pedido-atualizacao { margin: 0 0 .8rem; font-size: .88rem; min-height: 1.2em; }
+.meu-pedido-acoes { margin-bottom: 1rem; }
+.meu-pedido-acoes[hidden] { display: none; }
+.meu-pedido-cabecalho {
+  display: flex; align-items: center; justify-content: space-between;
+  gap: .8rem; flex-wrap: wrap;
+}
+.meu-pedido-codigo { font-size: 1.12rem; letter-spacing: .03em; }
+.meu-pedido-status {
+  flex: 0 0 auto;
+  background: var(--accent-soft); color: var(--accent-dark);
+  font-size: .85rem; font-weight: 800;
+  padding: .32rem .75rem; border-radius: 999px;
+}
+body[data-tema="escuro"] .meu-pedido-status { color: var(--accent); }
+.meu-pedido-status-ok { background: var(--ok-soft); color: var(--ok); }
+body[data-tema="escuro"] .meu-pedido-status-ok { color: #86efac; }
+.meu-pedido-status-erro { background: var(--erro-soft); color: var(--erro); }
+body[data-tema="escuro"] .meu-pedido-status-erro { color: #fca5a5; }
+.meu-pedido-meta { margin: .35rem 0 0; font-size: .9rem; }
+.meu-pedido-detalhe { margin: .6rem 0 0; font-weight: 600; }
+.meu-pedido-passos { margin-top: .7rem; }
+.meu-pedido-itens { margin: .8rem 0 0; }
+.meu-pedido-retirada {
+  text-align: center;
+  border: 1.5px dashed var(--accent);
+  background: var(--accent-soft);
+  border-radius: var(--radius);
+  padding: .8rem 1rem; margin-top: .8rem;
+}
+.meu-pedido-retirada p { margin: 0; }
+.meu-pedido-retirada-codigo {
+  font-size: 2.4rem; font-weight: 800; letter-spacing: .3rem;
+  color: var(--accent-dark); line-height: 1.15;
+}
+body[data-tema="escuro"] .meu-pedido-retirada-codigo { color: var(--accent); }
+.meu-pedido-rodape {
+  display: flex; align-items: center; justify-content: space-between;
+  gap: .8rem; flex-wrap: wrap;
+  border-top: 1px solid var(--border);
+  margin-top: .9rem; padding-top: .8rem;
+}
+.meu-pedido-remover { padding: .5rem .9rem; font-size: .9rem; }
+.meu-pedido-concluido { opacity: .92; }
+
 </style>
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ccircle cx='50' cy='50' r='46' fill='%23c2410c'/%3E%3Ctext x='50' y='66' font-size='52' text-anchor='middle' fill='white' font-family='sans-serif' font-weight='bold'%3EC%3C/text%3E%3C/svg%3E">
 </head>
@@ -505,6 +580,37 @@ body[data-tema="escuro"] .produto-preco-promo { color: #fb923c; }
   </header>
 
   <main id="app" class="app">
+    <!-- Abas: "Meu pedido" só aparece quando há pedido salvo neste
+         navegador para esta loja (localStorage, ver app.js). -->
+    <nav id="abas-principais" class="abas-principais" aria-label="Cardápio e meu pedido" hidden>
+      <button type="button" id="aba-cardapio" class="aba-btn" aria-pressed="true">Cardápio</button>
+      <button type="button" id="aba-meu-pedido" class="aba-btn" aria-pressed="false">
+        Meu pedido
+        <span id="aba-meu-pedido-badge" class="aba-badge" hidden></span>
+      </button>
+    </nav>
+
+    <!-- Estado: meu pedido (salvo neste navegador, por loja) -->
+    <section id="view-meu-pedido" class="view" hidden>
+      <button type="button" id="btn-meu-pedido-voltar" class="btn-voltar">← Voltar</button>
+      <h2 class="view-titulo">Meu pedido</h2>
+      <p class="muted meu-pedido-nota">
+        Estes pedidos ficam salvos só neste navegador, nesta loja — sem login.
+        Você pode fechar o catálogo e voltar depois para ver o status.
+        Pedidos concluídos são apagados deste aparelho após 7 dias.
+      </p>
+      <p id="meu-pedido-atualizacao" class="muted meu-pedido-atualizacao" aria-live="polite"></p>
+      <div id="meu-pedido-acoes" class="meu-pedido-acoes" hidden>
+        <button type="button" id="btn-limpar-concluidos" class="btn-secundario">
+          Limpar concluídos
+        </button>
+      </div>
+      <div id="meu-pedido-lista"></div>
+      <p id="meu-pedido-vazio" class="sem-resultados" hidden>
+        Nenhum pedido salvo neste aparelho para esta loja.
+      </p>
+    </section>
+
     <!-- Estado: carregando / mensagem -->
     <section id="view-mensagem" class="view" aria-live="polite">
       <div class="card mensagem-card">
@@ -687,6 +793,8 @@ body[data-tema="escuro"] .produto-preco-promo { color: #fb923c; }
         <button type="button" id="btn-demo-avancar" class="btn-secundario" hidden>
           Simular próximo status (demonstração)
         </button>
+        <p class="muted">Pode fechar o catálogo: ao abrir de novo nesta loja,
+          seu pedido fica na aba <strong>Meu pedido</strong>, com o status atualizado.</p>
         <button type="button" id="btn-novo-pedido" class="btn-primario">Fazer outro pedido</button>
       </div>
     </section>
@@ -733,6 +841,8 @@ window.CATALOGO_CONFIG = {
      catalogos/{id}            -> dados públicos da loja (NUNCA lê estabelecimentos/)
      produtos / bairros        -> consulta :runQuery por estabelecimentoId
      comandas                  -> cria o pedido (POST) e acompanha (GET, polling)
+   Aba "Meu pedido": referência do pedido salvo no localStorage por
+   loja/slug (demo com chave própria), para fechar/reabrir e ver o status.
    Modo demonstração: config.js com placeholder OU ?demo=1 na URL
    (?demo=1&plano=vencido pré-visualiza a tela de loja indisponível). */
 (function () {
@@ -859,14 +969,45 @@ window.CATALOGO_CONFIG = {
   var carrinho = {};        // produtoId -> {quantidade, precoUnitario, precoOriginal, promocao}
   var promocoesAtivasConhecidas = {}; // ids em promoção na última conferência (p/ detectar vencimento)
   var enviando = false;
-  var pedidoAtual = null;   // {id, total, formaPagamento, trocoPara, enderecoResumo, itensLinhas}
+  var pedidoAtual = null;   // {id, total, formaPagamento, trocoPara, enderecoResumo, itensLinhas, statusAtual, criadoEm}
   var pollTimer = null;
   var whatsappUrl = "";
   var whatsappMensagem = "";
   var demoTimer = null;
-  var demoStatusIdx = 0;
+  // "Meu pedido": pedidos salvos neste navegador, isolados por loja/slug
+  // (demonstração tem chave própria). Ver bloco de lógica pura abaixo.
+  var pedidosSalvos = [];
+  var chavePedidosAtual = "";
+  var viewAtual = "view-mensagem";
+  var viewRetornoMeuPedido = "view-catalogo";
+  var meuPedidoTimer = null;
+  var meuPedidoBuscando = false;
+  var meuPedidoErroRede = false;
+  var meuPedidoUltimaAtualizacao = 0;
 
-  var STATUS_ROTULOS = {
+  // passo (1..6) da barrinha de progresso para cada status
+  var STATUS_PASSO = {
+    novo: 2, aguardando: 1, aceito: 2, em_preparo: 3, pronto: 4,
+    enviado_motoboy: 5, aceita: 5, a_caminho: 5, entregue: 6
+  };
+
+  /* ============================================================
+     MEU-PEDIDO-LOGIC:START
+     Lógica pura da aba "Meu pedido" (sem DOM/rede/localStorage),
+     extraível para teste em Node. Persistência: ao finalizar, o
+     catálogo guarda uma referência do pedido no localStorage do
+     navegador, em chave isolada por loja/slug (demonstração tem
+     chave própria), para o cliente fechar e reabrir o catálogo e
+     continuar vendo o status — sem login e sem listar pedidos de
+     outras lojas/pessoas. Limites: no máximo 5 pedidos por loja
+     (mais recente primeiro, deduplicado por id); pedido concluído
+     (entregue/retirado, cancelado ou não encontrado/removido)
+     expira deste aparelho 7 dias após a conclusão.
+     ============================================================ */
+  var MP_LIMITE_POR_LOJA = 5;
+  var MP_EXPIRA_CONCLUIDO_MS = 7 * 24 * 60 * 60 * 1000;
+  var MP_STATUS_FINAIS = { entregue: true, cancelada: true, cancelado: true };
+  var MP_ROTULOS = {
     novo: "Pedido aceito", // legado: aceite é automático (v2.0)
     aguardando: "Recebido",
     aceito: "Pedido aceito",
@@ -881,13 +1022,515 @@ window.CATALOGO_CONFIG = {
     cancelada: "Cancelado",
     cancelado: "Cancelado"
   };
-  // passo (1..6) da barrinha de progresso para cada status
-  var STATUS_PASSO = {
-    novo: 2, aguardando: 1, aceito: 2, em_preparo: 3, pronto: 4,
-    enviado_motoboy: 5, aceita: 5, a_caminho: 5, entregue: 6
+  var MP_DEMO_SEQUENCIA = ["aceito", "em_preparo", "pronto", "enviado_motoboy", "a_caminho", "entregue"];
+  var MP_DEMO_SEQUENCIA_RETIRADA = ["aceito", "em_preparo", "pronto", "entregue"];
+
+  function mpTexto(v, limite) {
+    return (typeof v === "string" ? v.trim() : "").slice(0, limite || 200);
+  }
+  function mpNum(v) {
+    var n = typeof v === "number" ? v : parseFloat(v);
+    return isFinite(n) ? n : 0;
+  }
+
+  // Chave isolada por slug; demonstração nunca mistura com loja real.
+  function chaveMeusPedidos(slug, demo) {
+    if (demo) return "maxEntregas.meusPedidos.v1:demo";
+    var s = mpTexto(slug, 200).toLowerCase();
+    return s ? "maxEntregas.meusPedidos.v1:" + encodeURIComponent(s) : "";
+  }
+
+  function statusFinalPedido(status) {
+    return !!MP_STATUS_FINAIS[mpTexto(status, 40).toLowerCase()];
+  }
+  function pedidoConcluido(p) {
+    return !!(p && (p.naoEncontrado || statusFinalPedido(p.status)));
+  }
+  function pedidoEmAndamento(p) {
+    return !!p && !pedidoConcluido(p);
+  }
+
+  function rotuloStatusPedido(p) {
+    p = p || {};
+    if (p.naoEncontrado) return "Não encontrado / removido";
+    var status = mpTexto(p.status, 40).toLowerCase();
+    var retirada = p.tipoEntrega === "retirada";
+    if (retirada && status === "pronto") return "Pronto para retirar";
+    if (retirada && status === "entregue") return "Retirado";
+    var rotulo = MP_ROTULOS[status] || "Em andamento";
+    var nome = mpTexto(p.motoboyNome, 80);
+    if (nome && !p.saiuPorLoja &&
+        (status === "enviado_motoboy" || status === "aceita" || status === "a_caminho")) {
+      rotulo += " (" + nome + ")";
+    }
+    return rotulo;
+  }
+
+  // Normaliza um registro salvo (ou vindo de JSON antigo/adulterado):
+  // só os campos da referência, com tetos de tamanho. Sem id = inválido.
+  function normalizarPedidoSalvo(bruto) {
+    if (!bruto || typeof bruto !== "object") return null;
+    var id = mpTexto(bruto.id, 128);
+    if (!id) return null;
+    var status = mpTexto(bruto.status, 40).toLowerCase();
+    if (!/^[a-z_]+$/.test(status)) status = "aceito";
+    var codigo = mpTexto(bruto.codigo, 6);
+    var codigoRetirada = mpTexto(bruto.codigoRetirada, 4);
+    var itensBrutos = Array.isArray(bruto.itens) ? bruto.itens
+      : (typeof bruto.itens === "string" ? bruto.itens.split("\n") : []);
+    return {
+      id: id,
+      codigo: /^[0-9]{6}$/.test(codigo) ? codigo : "",
+      criadoEm: Math.max(0, Math.floor(mpNum(bruto.criadoEm))),
+      tipoEntrega: bruto.tipoEntrega === "retirada" ? "retirada" : "entrega",
+      codigoRetirada: /^[0-9]{4}$/.test(codigoRetirada) ? codigoRetirada : "",
+      lojaNome: mpTexto(bruto.lojaNome, 120),
+      lojaSlug: mpTexto(bruto.lojaSlug, 120),
+      total: Math.max(0, Math.round(mpNum(bruto.total) * 100) / 100),
+      itens: itensBrutos.map(function (linha) { return mpTexto(linha, 200); })
+        .filter(Boolean).slice(0, 30),
+      status: status,
+      motoboyNome: mpTexto(bruto.motoboyNome, 80),
+      saiuPorLoja: bruto.saiuPorLoja === true,
+      naoEncontrado: bruto.naoEncontrado === true,
+      concluidoEm: Math.max(0, Math.floor(mpNum(bruto.concluidoEm))),
+      atualizadoEm: Math.max(0, Math.floor(mpNum(bruto.atualizadoEm)))
+    };
+  }
+
+  function expirarPedidosSalvos(lista, agora) {
+    agora = mpNum(agora) || Date.now();
+    return (Array.isArray(lista) ? lista : []).filter(function (p) {
+      if (!pedidoConcluido(p)) return true; // em andamento nunca expira sozinho
+      var base = p.concluidoEm || p.criadoEm;
+      return !!base && (agora - base) <= MP_EXPIRA_CONCLUIDO_MS;
+    });
+  }
+
+  // Lista válida: normaliza, expira concluídos antigos, mais recente
+  // primeiro e no máximo MP_LIMITE_POR_LOJA.
+  function normalizarListaPedidosSalvos(bruto, agora) {
+    var lista = (Array.isArray(bruto) ? bruto : [])
+      .map(normalizarPedidoSalvo).filter(Boolean);
+    lista = expirarPedidosSalvos(lista, agora);
+    lista.sort(function (a, b) { return b.criadoEm - a.criadoEm; });
+    return lista.slice(0, MP_LIMITE_POR_LOJA);
+  }
+
+  // Salvar: deduplica por id (o registro novo substitui o antigo),
+  // mais recente primeiro, com limite e expiração aplicados.
+  function adicionarPedidoSalvo(lista, pedido, agora) {
+    var novo = normalizarPedidoSalvo(pedido);
+    var atual = normalizarListaPedidosSalvos(lista, agora);
+    if (!novo) return atual;
+    atual = atual.filter(function (p) { return p.id !== novo.id; });
+    atual.unshift(novo);
+    atual.sort(function (a, b) { return b.criadoEm - a.criadoEm; });
+    return expirarPedidosSalvos(atual, agora).slice(0, MP_LIMITE_POR_LOJA);
+  }
+
+  function removerPedidoSalvo(lista, id) {
+    return (Array.isArray(lista) ? lista : []).filter(function (p) {
+      return p && p.id !== id;
+    });
+  }
+  function limparPedidosConcluidos(lista) {
+    return (Array.isArray(lista) ? lista : []).filter(function (p) {
+      return p && !pedidoConcluido(p);
+    });
+  }
+  function contarEmAndamento(lista) {
+    return (Array.isArray(lista) ? lista : []).filter(pedidoEmAndamento).length;
+  }
+
+  // Demonstração: próximo status simulado (o último se repete).
+  function proximoStatusDemo(status, tipoEntrega) {
+    var sequencia = tipoEntrega === "retirada"
+      ? MP_DEMO_SEQUENCIA_RETIRADA : MP_DEMO_SEQUENCIA;
+    var i = sequencia.indexOf(mpTexto(status, 40).toLowerCase());
+    if (i < 0) return sequencia[0];
+    return sequencia[Math.min(i + 1, sequencia.length - 1)];
+  }
+
+  var MeuPedidoLogic = {
+    LIMITE_POR_LOJA: MP_LIMITE_POR_LOJA,
+    EXPIRA_CONCLUIDO_MS: MP_EXPIRA_CONCLUIDO_MS,
+    chaveMeusPedidos: chaveMeusPedidos,
+    statusFinalPedido: statusFinalPedido,
+    pedidoConcluido: pedidoConcluido,
+    pedidoEmAndamento: pedidoEmAndamento,
+    rotuloStatusPedido: rotuloStatusPedido,
+    normalizarPedidoSalvo: normalizarPedidoSalvo,
+    normalizarListaPedidosSalvos: normalizarListaPedidosSalvos,
+    expirarPedidosSalvos: expirarPedidosSalvos,
+    adicionarPedidoSalvo: adicionarPedidoSalvo,
+    removerPedidoSalvo: removerPedidoSalvo,
+    limparPedidosConcluidos: limparPedidosConcluidos,
+    contarEmAndamento: contarEmAndamento,
+    proximoStatusDemo: proximoStatusDemo
   };
-  var DEMO_SEQUENCIA = ["aceito", "em_preparo", "pronto", "enviado_motoboy", "a_caminho", "entregue"];
-  var DEMO_SEQUENCIA_RETIRADA = ["aceito", "em_preparo", "pronto", "entregue"];
+  /* MEU-PEDIDO-LOGIC:END */
+
+  /* ---------------- "Meu pedido" (persistência local) ----------------
+     Só pedidos feitos neste navegador e nesta loja (chave por slug;
+     demonstração tem chave própria). Sem login, sem listar pedidos de
+     outras pessoas/lojas. Se o localStorage estiver indisponível
+     (ex.: navegação privada), a aba funciona na sessão, em memória,
+     e o pedido/checkout nunca são bloqueados por isso. */
+  function slugChavePedidos() {
+    if (DEMO) return "demo";
+    return slugDaUrl() || texto(loja && loja.slug).toLowerCase();
+  }
+
+  function persistirPedidosSalvos() {
+    if (!chavePedidosAtual) return false;
+    try {
+      if (pedidosSalvos.length) {
+        window.localStorage.setItem(chavePedidosAtual, JSON.stringify(pedidosSalvos));
+      } else {
+        window.localStorage.removeItem(chavePedidosAtual);
+      }
+      return true;
+    } catch (e) { return false; }
+  }
+
+  function carregarPedidosSalvos() {
+    chavePedidosAtual = chaveMeusPedidos(slugChavePedidos(), DEMO);
+    pedidosSalvos = [];
+    if (chavePedidosAtual) {
+      try {
+        var bruto = window.localStorage.getItem(chavePedidosAtual);
+        if (bruto) pedidosSalvos = normalizarListaPedidosSalvos(JSON.parse(bruto));
+      } catch (e) { pedidosSalvos = []; }
+      persistirPedidosSalvos(); // grava já limpo (expirados/limite)
+    }
+    atualizarAbaMeuPedido();
+    renderizarMeuPedido();
+  }
+
+  function salvarPedidoLocal(pedido) {
+    if (!chavePedidosAtual) {
+      chavePedidosAtual = chaveMeusPedidos(slugChavePedidos(), DEMO);
+    }
+    pedidosSalvos = adicionarPedidoSalvo(pedidosSalvos, pedido);
+    persistirPedidosSalvos();
+    atualizarAbaMeuPedido();
+    renderizarMeuPedido();
+  }
+
+  // Atualiza um registro salvo sem mudar a ordem; só regrava/re-renderiza
+  // se algo mudou de verdade (polling não fica redesenhando a lista).
+  function atualizarPedidoSalvo(id, mudancas) {
+    var antes = JSON.stringify(pedidosSalvos);
+    var candidato = normalizarListaPedidosSalvos(pedidosSalvos.map(function (p) {
+      if (p.id !== id) return p;
+      var copia = {};
+      Object.keys(p).forEach(function (k) { copia[k] = p[k]; });
+      Object.keys(mudancas || {}).forEach(function (k) { copia[k] = mudancas[k]; });
+      return copia;
+    }));
+    if (JSON.stringify(candidato) === antes) return;
+    candidato.forEach(function (p) {
+      if (p.id === id) p.atualizadoEm = Date.now();
+    });
+    pedidosSalvos = candidato;
+    persistirPedidosSalvos();
+    atualizarAbaMeuPedido();
+    renderizarMeuPedido();
+  }
+
+  function atualizarAbaMeuPedido() {
+    var nav = $("abas-principais");
+    if (!nav) return;
+    nav.hidden = pedidosSalvos.length === 0;
+    var emAndamento = contarEmAndamento(pedidosSalvos);
+    var badge = $("aba-meu-pedido-badge");
+    badge.hidden = emAndamento === 0;
+    badge.textContent = String(emAndamento);
+    $("aba-meu-pedido").setAttribute("aria-label",
+      emAndamento ? "Meu pedido, " + emAndamento + " em andamento" : "Meu pedido");
+    $("aba-meu-pedido").setAttribute("aria-pressed",
+      viewAtual === "view-meu-pedido" ? "true" : "false");
+    $("aba-meu-pedido").classList.toggle("aba-ativa", viewAtual === "view-meu-pedido");
+    $("aba-cardapio").setAttribute("aria-pressed",
+      viewAtual === "view-meu-pedido" ? "false" : "true");
+    $("aba-cardapio").classList.toggle("aba-ativa", viewAtual !== "view-meu-pedido");
+  }
+
+  function formatarDataHora(ms) {
+    if (!ms) return "";
+    return new Date(ms).toLocaleString("pt-BR", {
+      day: "2-digit", month: "2-digit", year: "numeric",
+      hour: "2-digit", minute: "2-digit"
+    });
+  }
+
+  function detalheStatusPedido(p) {
+    if (p.naoEncontrado) {
+      return "Este pedido não foi encontrado. Ele pode ter sido removido pela loja. " +
+        "Você pode remover esta referência deste aparelho.";
+    }
+    var retirada = p.tipoEntrega === "retirada";
+    switch (p.status) {
+      case "entregue":
+        return retirada ? "Pedido retirado. Bom apetite!" : "Pedido entregue. Bom apetite!";
+      case "cancelada":
+      case "cancelado":
+        return "Este pedido foi cancelado. Se precisar, fale com a loja" +
+          (loja && loja.telefone ? " pelo telefone " + loja.telefone : "") + ".";
+      case "pronto":
+        return retirada
+          ? "Seu pedido está pronto! Informe o código " + (p.codigoRetirada || "") +
+            " no balcão para retirar."
+          : "Seu pedido está pronto! Logo sai para entrega.";
+      case "a_caminho":
+        return p.saiuPorLoja
+          ? "Seu pedido saiu para entrega pela loja e está a caminho."
+          : "Seu pedido saiu para entrega e está a caminho.";
+      case "enviado_motoboy":
+      case "aceita":
+        return "Seu pedido saiu para entrega.";
+      case "em_preparo":
+        return "A loja está preparando seu pedido.";
+      case "aguardando":
+        return "A loja recebeu seu pedido.";
+      default:
+        return "A loja recebeu e aceitou seu pedido.";
+    }
+  }
+
+  function atualizarTextoAtualizacaoMeuPedido() {
+    var alvo = $("meu-pedido-atualizacao");
+    if (!alvo) return;
+    if (meuPedidoErroRede) {
+      alvo.textContent = "Não foi possível atualizar agora. " +
+        "Mostrando o último status conhecido; tentaremos de novo.";
+    } else if (meuPedidoBuscando) {
+      alvo.textContent = "Atualizando status…";
+    } else if (DEMO && contarEmAndamento(pedidosSalvos)) {
+      alvo.textContent = "Demonstração: o status avança sozinho enquanto esta aba estiver aberta.";
+    } else if (meuPedidoUltimaAtualizacao) {
+      alvo.textContent = "Status atualizado às " +
+        new Date(meuPedidoUltimaAtualizacao).toLocaleTimeString("pt-BR",
+          { hour: "2-digit", minute: "2-digit" }) + ".";
+    } else {
+      alvo.textContent = "";
+    }
+  }
+
+  function renderizarMeuPedido() {
+    var lista = $("meu-pedido-lista");
+    if (!lista) return;
+    lista.innerHTML = "";
+    $("meu-pedido-vazio").hidden = pedidosSalvos.length > 0;
+    $("meu-pedido-acoes").hidden = !pedidosSalvos.some(pedidoConcluido);
+    atualizarTextoAtualizacaoMeuPedido();
+
+    pedidosSalvos.forEach(function (p) {
+      var concluido = pedidoConcluido(p);
+      var card = el("article", "card meu-pedido-card" + (concluido ? " meu-pedido-concluido" : ""));
+
+      var cabecalho = el("div", "meu-pedido-cabecalho");
+      cabecalho.appendChild(el("strong", "meu-pedido-codigo",
+        "Pedido " + (p.codigo || codigoPedidoNumerico(p.id))));
+      var pill = el("span", "meu-pedido-status" +
+        (p.naoEncontrado || p.status === "cancelada" || p.status === "cancelado"
+          ? " meu-pedido-status-erro"
+          : (concluido ? " meu-pedido-status-ok" : "")),
+        rotuloStatusPedido(p));
+      cabecalho.appendChild(pill);
+      card.appendChild(cabecalho);
+
+      var meta = [formatarDataHora(p.criadoEm),
+        p.tipoEntrega === "retirada" ? "Retirada no local" : "Entrega",
+        p.lojaNome].filter(Boolean).join("  •  ");
+      if (meta) card.appendChild(el("p", "muted meu-pedido-meta", meta));
+
+      if (p.tipoEntrega === "retirada" && p.codigoRetirada) {
+        var box = el("div", "meu-pedido-retirada");
+        box.appendChild(el("p", "muted", "Seu código de retirada — informe no balcão:"));
+        box.appendChild(el("p", "meu-pedido-retirada-codigo", p.codigoRetirada));
+        card.appendChild(box);
+      }
+
+      card.appendChild(el("p", "meu-pedido-detalhe", detalheStatusPedido(p)));
+
+      if (!p.naoEncontrado) {
+        var passos = el("ol", "passos meu-pedido-passos");
+        passos.setAttribute("aria-hidden", "true");
+        var cancelado = p.status === "cancelada" || p.status === "cancelado";
+        var passoAtual = STATUS_PASSO[p.status] || 1;
+        var totalPassos = p.tipoEntrega === "retirada" ? 5 : 6;
+        if (p.tipoEntrega === "retirada" && p.status === "entregue") passoAtual = 5;
+        for (var i = 1; i <= totalPassos; i++) {
+          passos.appendChild(el("li",
+            cancelado ? "cancelado" : (i <= passoAtual ? "ativo" : "")));
+        }
+        card.appendChild(passos);
+      }
+
+      if (p.itens.length) {
+        var itens = el("div", "conf-itens meu-pedido-itens");
+        p.itens.forEach(function (linha) { itens.appendChild(el("p", "", linha)); });
+        card.appendChild(itens);
+      }
+
+      var rodape = el("div", "meu-pedido-rodape");
+      rodape.appendChild(el("strong", "", "Total: " + brl(p.total)));
+      var btnRemover = el("button", "btn-secundario meu-pedido-remover",
+        "Remover deste aparelho");
+      btnRemover.type = "button";
+      btnRemover.addEventListener("click", function () {
+        if (pedidoEmAndamento(p) && !window.confirm(
+            "Remover este pedido deste aparelho? Você não verá mais o status aqui, " +
+            "mas o pedido continua valendo na loja.")) return;
+        pedidosSalvos = removerPedidoSalvo(pedidosSalvos, p.id);
+        persistirPedidosSalvos();
+        atualizarAbaMeuPedido();
+        renderizarMeuPedido();
+        if (!contarEmAndamento(pedidosSalvos)) pararPollingMeuPedido();
+      });
+      rodape.appendChild(btnRemover);
+      card.appendChild(rodape);
+      lista.appendChild(card);
+    });
+  }
+
+  function abrirMeuPedido() {
+    if (viewAtual !== "view-meu-pedido") viewRetornoMeuPedido = viewAtual;
+    pararAcompanhamento(); // confirmação pausa; retoma ao voltar p/ ela
+    renderizarMeuPedido();
+    mostrarView("view-meu-pedido");
+    // Atualiza na hora ao abrir; depois, só o polling com a aba aberta.
+    if (!DEMO) atualizarStatusMeusPedidos();
+  }
+
+  function voltarDoMeuPedido() {
+    var destino = viewRetornoMeuPedido || "view-catalogo";
+    mostrarView(destino);
+    if (destino === "view-confirmacao" && pedidoAtual) {
+      mostrarStatus(pedidoAtual.statusAtual || "aceito", pedidoAtual.motoboyNome || "");
+      iniciarAcompanhamentoConfirmacao();
+    }
+  }
+
+  /* Polling da aba "Meu pedido": somente enquanto a aba estiver aberta
+     e a página visível. Erro de rede mantém o último status conhecido;
+     404 marca "não encontrado/removido" sem quebrar a lista. */
+  function pararPollingMeuPedido() {
+    if (meuPedidoTimer) { clearInterval(meuPedidoTimer); meuPedidoTimer = null; }
+  }
+  function iniciarPollingMeuPedido() {
+    pararPollingMeuPedido();
+    if (viewAtual !== "view-meu-pedido") return;
+    if (!contarEmAndamento(pedidosSalvos)) return;
+    meuPedidoTimer = setInterval(function () {
+      if (viewAtual !== "view-meu-pedido" || document.hidden) return;
+      if (DEMO) avancarDemoMeusPedidos();
+      else atualizarStatusMeusPedidos();
+    }, DEMO ? 7000 : 10000);
+  }
+
+  function avancarDemoMeusPedidos() {
+    var agora = Date.now();
+    var mudou = false;
+    pedidosSalvos = normalizarListaPedidosSalvos(pedidosSalvos.map(function (p) {
+      if (!pedidoEmAndamento(p)) return p;
+      var proximo = proximoStatusDemo(p.status, p.tipoEntrega);
+      if (proximo === p.status) return p;
+      mudou = true;
+      var copia = {};
+      Object.keys(p).forEach(function (k) { copia[k] = p[k]; });
+      copia.status = proximo;
+      copia.motoboyNome = (proximo === "enviado_motoboy" || proximo === "a_caminho")
+        ? "Motoboy (demonstração)" : p.motoboyNome;
+      copia.atualizadoEm = agora;
+      if (proximo === "entregue") copia.concluidoEm = agora;
+      if (pedidoAtual && pedidoAtual.id === p.id) {
+        pedidoAtual.statusAtual = proximo;
+        pedidoAtual.motoboyNome = copia.motoboyNome;
+      }
+      return copia;
+    }));
+    if (!mudou) { pararPollingMeuPedido(); return; }
+    persistirPedidosSalvos();
+    atualizarAbaMeuPedido();
+    renderizarMeuPedido();
+    if (!contarEmAndamento(pedidosSalvos)) pararPollingMeuPedido();
+  }
+
+  function atualizarStatusMeusPedidos() {
+    if (DEMO || meuPedidoBuscando) return;
+    if (viewAtual !== "view-meu-pedido" || document.hidden) return;
+    var alvos = pedidosSalvos.filter(pedidoEmAndamento);
+    if (!alvos.length) return;
+    meuPedidoBuscando = true;
+    atualizarTextoAtualizacaoMeuPedido();
+    Promise.all(alvos.map(function (p) {
+      return buscarDocumento("comandas/" + p.id).then(function (doc) {
+        return { id: p.id, doc: doc };
+      }).catch(function (e) {
+        return { id: p.id, erro: e };
+      });
+    })).then(function (resultados) {
+      meuPedidoBuscando = false;
+      meuPedidoErroRede = resultados.some(function (r) { return !!r.erro; });
+      if (resultados.some(function (r) { return !r.erro; })) {
+        meuPedidoUltimaAtualizacao = Date.now();
+      }
+      var porId = {};
+      resultados.forEach(function (r) { porId[r.id] = r; });
+      var antes = JSON.stringify(pedidosSalvos);
+      // Aplica sobre a lista atual: pedido removido durante a busca
+      // continua removido.
+      pedidosSalvos = normalizarListaPedidosSalvos(pedidosSalvos.map(function (p) {
+        var r = porId[p.id];
+        if (!r || r.erro) return p; // erro de rede: mantém o último status
+        var copia = {};
+        Object.keys(p).forEach(function (k) { copia[k] = p[k]; });
+        if (!r.doc) { // 404: excluído pela loja
+          copia.naoEncontrado = true;
+          copia.concluidoEm = copia.concluidoEm || Date.now();
+          return copia;
+        }
+        var doc = r.doc;
+        copia.naoEncontrado = false;
+        copia.status = texto(doc.status).toLowerCase() || copia.status;
+        if (texto(doc.tipoEntrega) === "retirada") copia.tipoEntrega = "retirada";
+        if (/^[0-9]{4}$/.test(texto(doc.codigoRetirada))) {
+          copia.codigoRetirada = texto(doc.codigoRetirada);
+        }
+        copia.motoboyNome = texto(doc.motoboyNome);
+        copia.saiuPorLoja = doc.saiuPorLoja === true;
+        if (typeof doc.total === "number" && isFinite(doc.total)) {
+          copia.total = arredondar(doc.total);
+        }
+        if (texto(doc.itens)) copia.itens = texto(doc.itens).split("\n");
+        if (num(doc.createdAtMillis) > 0) copia.criadoEm = Math.floor(num(doc.createdAtMillis));
+        if (statusFinalPedido(copia.status)) {
+          // 7 dias contam de quando o cliente vê a conclusão aqui:
+          // pedido entregue com o catálogo fechado não some sem mostrar.
+          copia.concluidoEm = copia.concluidoEm || Date.now();
+        }
+        if (pedidoAtual && pedidoAtual.id === p.id) {
+          pedidoAtual.statusAtual = copia.status;
+          pedidoAtual.motoboyNome = copia.motoboyNome;
+          pedidoAtual.saiuPorLoja = copia.saiuPorLoja;
+          pedidoAtual.tipoEntrega = copia.tipoEntrega;
+          if (copia.codigoRetirada) pedidoAtual.codigoRetirada = copia.codigoRetirada;
+        }
+        return copia;
+      }));
+      if (JSON.stringify(pedidosSalvos) !== antes) {
+        persistirPedidosSalvos();
+        atualizarAbaMeuPedido();
+        renderizarMeuPedido();
+      } else {
+        atualizarTextoAtualizacaoMeuPedido();
+      }
+      if (!contarEmAndamento(pedidosSalvos)) pararPollingMeuPedido();
+    });
+  }
 
   /* ---------------- dados de demonstração ---------------- */
   function dadosDemo() {
@@ -1146,9 +1789,15 @@ window.CATALOGO_CONFIG = {
 
   /* ---------------- telas ---------------- */
   function mostrarView(id) {
-    ["view-mensagem", "view-catalogo", "view-checkout", "view-confirmacao"].forEach(function (v) {
+    ["view-mensagem", "view-catalogo", "view-checkout", "view-confirmacao",
+     "view-meu-pedido"].forEach(function (v) {
       $(v).hidden = v !== id;
     });
+    viewAtual = id;
+    // Polling da aba "Meu pedido" só com ela aberta (e página visível).
+    if (id === "view-meu-pedido") iniciarPollingMeuPedido();
+    else pararPollingMeuPedido();
+    atualizarAbaMeuPedido();
     atualizarBarraCarrinho();
     window.scrollTo(0, 0);
   }
@@ -1168,7 +1817,11 @@ window.CATALOGO_CONFIG = {
       a.style.textDecoration = "none";
       acoes.appendChild(a);
     });
-    mostrarView("view-mensagem");
+    // Se o cliente já abriu a aba "Meu pedido" (ex.: durante o
+    // carregamento), não o arranca de lá: a mensagem vira o destino
+    // do "Voltar"/aba Cardápio.
+    if (viewAtual === "view-meu-pedido") viewRetornoMeuPedido = "view-mensagem";
+    else mostrarView("view-mensagem");
   }
 
   /* ---------------- controle de planos (interno) ----------------
@@ -1749,8 +2402,13 @@ window.CATALOGO_CONFIG = {
       : criarComanda(dados);
 
     promessa.then(function (pedidoId) {
+      var criadoEm = Date.now();
       pedidoAtual = {
         id: pedidoId,
+        criadoEm: criadoEm,
+        statusAtual: "aceito",
+        motoboyNome: "",
+        saiuPorLoja: false,
         total: dados.total,
         formaPagamento: dados.formaPagamento,
         trocoPara: dados.trocoPara,
@@ -1763,6 +2421,21 @@ window.CATALOGO_CONFIG = {
         itensLinhas: dados.itens.split("\n"),
         dados: dados
       };
+      // Guarda a referência neste navegador/loja: fechar e reabrir o
+      // catálogo mantém o pedido na aba "Meu pedido" (sem login).
+      salvarPedidoLocal({
+        id: pedidoId,
+        codigo: codigoPedidoNumerico(pedidoId),
+        criadoEm: criadoEm,
+        tipoEntrega: dados.tipoEntrega,
+        codigoRetirada: dados.codigoRetirada,
+        lojaNome: loja ? loja.nome : "",
+        lojaSlug: slugChavePedidos(),
+        total: dados.total,
+        itens: dados.itens.split("\n"),
+        status: "aceito",
+        atualizadoEm: criadoEm
+      });
       carrinho = {};
       renderizarProdutos();
       mostrarConfirmacao();
@@ -1878,17 +2551,23 @@ window.CATALOGO_CONFIG = {
 
   function mostrarStatus(status, motoboyNome) {
     var retirada = pedidoAtual && pedidoAtual.tipoEntrega === "retirada";
-    var rotulo = STATUS_ROTULOS[status] || "Pedido recebido";
-    if (retirada && status === "pronto") rotulo = "Pronto para retirar";
-    if (retirada && status === "entregue") rotulo = "Retirado";
-    if ((status === "enviado_motoboy" || status === "aceita" || status === "a_caminho") && motoboyNome) {
-      rotulo += " (" + motoboyNome + ")";
-    }
-    $("conf-status").textContent = rotulo;
+    var naoEncontrado = status === "nao_encontrado";
+    $("conf-status").textContent = rotuloStatusPedido({
+      status: status,
+      tipoEntrega: retirada ? "retirada" : "entrega",
+      motoboyNome: motoboyNome || "",
+      saiuPorLoja: !!(pedidoAtual && pedidoAtual.saiuPorLoja),
+      naoEncontrado: naoEncontrado
+    });
 
     var detalhe = "";
-    if (status === "a_caminho" && !retirada) {
-      detalhe = "Seu pedido saiu para entrega e está a caminho.";
+    if (naoEncontrado) {
+      detalhe = "Este pedido não foi encontrado. Ele pode ter sido removido pela loja. " +
+        "Na aba Meu pedido você pode remover esta referência deste aparelho.";
+    } else if (status === "a_caminho" && !retirada) {
+      detalhe = pedidoAtual && pedidoAtual.saiuPorLoja
+        ? "Seu pedido saiu para entrega pela loja e está a caminho."
+        : "Seu pedido saiu para entrega e está a caminho.";
     } else if (status === "entregue") {
       detalhe = retirada ? "Pedido retirado. Bom apetite!"
         : "Pedido entregue. Bom apetite!";
@@ -1905,7 +2584,7 @@ window.CATALOGO_CONFIG = {
 
     var passos = $("conf-passos");
     passos.innerHTML = "";
-    var cancelado = status === "cancelada" || status === "cancelado";
+    var cancelado = naoEncontrado || status === "cancelada" || status === "cancelado";
     var passoAtual = STATUS_PASSO[status] || 1;
     if (retirada && status === "entregue") passoAtual = 5;
     var totalPassos = retirada ? 5 : 6;
@@ -1913,7 +2592,24 @@ window.CATALOGO_CONFIG = {
       var li = el("li", cancelado ? "cancelado" : (i <= passoAtual ? "ativo" : ""));
       passos.appendChild(li);
     }
-    $("btn-demo-avancar").hidden = !(DEMO && status !== "entregue" && !cancelado);
+    $("btn-demo-avancar").hidden =
+      !(DEMO && status !== "entregue" && !cancelado);
+  }
+
+  // Acompanhamento da tela de confirmação (retomável ao voltar da aba
+  // "Meu pedido"). O status também é gravado no registro salvo, para
+  // a aba e a confirmação nunca divergirem.
+  function iniciarAcompanhamentoConfirmacao() {
+    pararAcompanhamento();
+    if (!pedidoAtual) return;
+    var status = pedidoAtual.statusAtual || "aceito";
+    if (statusFinalPedido(status) || status === "nao_encontrado") return;
+    if (DEMO) {
+      demoTimer = setInterval(avancarDemo, 7000);
+    } else {
+      pollTimer = setInterval(consultarStatus, 10000);
+      setTimeout(consultarStatus, 3000);
+    }
   }
 
   function mostrarConfirmacao() {
@@ -1948,38 +2644,47 @@ window.CATALOGO_CONFIG = {
     }
 
     mostrarView("view-confirmacao");
-    mostrarStatus("aceito", "");
+    mostrarStatus(pedidoAtual.statusAtual || "aceito", pedidoAtual.motoboyNome || "");
     prepararWhatsappLoja();
-
-    if (DEMO) {
-      demoStatusIdx = 0;
-      demoTimer = setInterval(avancarDemo, 7000);
-    } else {
-      pollTimer = setInterval(consultarStatus, 10000);
-      setTimeout(consultarStatus, 3000);
-    }
+    iniciarAcompanhamentoConfirmacao();
   }
 
   function avancarDemo() {
-    var sequencia = pedidoAtual && pedidoAtual.tipoEntrega === "retirada"
-      ? DEMO_SEQUENCIA_RETIRADA : DEMO_SEQUENCIA;
-    if (demoStatusIdx >= sequencia.length - 1) {
-      pararAcompanhamento();
-      return;
-    }
-    demoStatusIdx++;
-    var status = sequencia[demoStatusIdx];
-    mostrarStatus(status,
+    if (!pedidoAtual) { pararAcompanhamento(); return; }
+    var atual = pedidoAtual.statusAtual || "aceito";
+    var status = proximoStatusDemo(atual, pedidoAtual.tipoEntrega);
+    if (status === atual) { pararAcompanhamento(); return; }
+    pedidoAtual.statusAtual = status;
+    pedidoAtual.motoboyNome =
       (status === "enviado_motoboy" || status === "a_caminho")
-        ? "Motoboy (demonstração)" : "");
+        ? "Motoboy (demonstração)" : (pedidoAtual.motoboyNome || "");
+    mostrarStatus(status, pedidoAtual.motoboyNome);
+    atualizarPedidoSalvo(pedidoAtual.id, {
+      status: status,
+      motoboyNome: pedidoAtual.motoboyNome,
+      concluidoEm: status === "entregue" ? Date.now() : 0
+    });
     if (status === "entregue") pararAcompanhamento();
   }
 
   function consultarStatus() {
-    if (!pedidoAtual || DEMO) return;
-    buscarDocumento("comandas/" + pedidoAtual.id).then(function (doc) {
-      if (!doc) return;
-      var status = texto(doc.status) || "aceito";
+    if (!pedidoAtual || DEMO || document.hidden) return;
+    var pedidoId = pedidoAtual.id;
+    buscarDocumento("comandas/" + pedidoId).then(function (doc) {
+      if (!pedidoAtual || pedidoAtual.id !== pedidoId) return;
+      if (!doc) { // 404: excluído pela loja
+        pedidoAtual.statusAtual = "nao_encontrado";
+        mostrarStatus("nao_encontrado", "");
+        atualizarPedidoSalvo(pedidoId, {
+          naoEncontrado: true,
+          concluidoEm: (pedidosSalvos.filter(function (p) {
+            return p.id === pedidoId;
+          })[0] || {}).concluidoEm || Date.now()
+        });
+        pararAcompanhamento();
+        return;
+      }
+      var status = texto(doc.status).toLowerCase() || "aceito";
       if (texto(doc.tipoEntrega) === "retirada") {
         pedidoAtual.tipoEntrega = "retirada";
         if (/^[0-9]{4}$/.test(texto(doc.codigoRetirada))) {
@@ -1988,10 +2693,23 @@ window.CATALOGO_CONFIG = {
           $("conf-codigo-retirada").textContent = pedidoAtual.codigoRetirada;
         }
       }
-      mostrarStatus(status, texto(doc.motoboyNome));
-      if (status === "entregue" || status === "cancelada" || status === "cancelado") {
-        pararAcompanhamento();
-      }
+      pedidoAtual.statusAtual = status;
+      pedidoAtual.motoboyNome = texto(doc.motoboyNome);
+      pedidoAtual.saiuPorLoja = doc.saiuPorLoja === true;
+      mostrarStatus(status, pedidoAtual.motoboyNome);
+      atualizarPedidoSalvo(pedidoId, {
+        status: status,
+        tipoEntrega: pedidoAtual.tipoEntrega,
+        codigoRetirada: pedidoAtual.codigoRetirada || "",
+        motoboyNome: pedidoAtual.motoboyNome,
+        saiuPorLoja: pedidoAtual.saiuPorLoja,
+        naoEncontrado: false,
+        concluidoEm: statusFinalPedido(status)
+          ? ((pedidosSalvos.filter(function (p) { return p.id === pedidoId; })[0] || {})
+              .concluidoEm || Date.now())
+          : 0
+      });
+      if (statusFinalPedido(status)) pararAcompanhamento();
     }).catch(function () {
       // Falha passageira de rede: mantém o último status e tenta de novo no próximo ciclo.
     });
@@ -2067,6 +2785,24 @@ window.CATALOGO_CONFIG = {
       if (!aberta) window.location.href = whatsappUrl;
     });
     $("btn-demo-avancar").addEventListener("click", avancarDemo);
+    $("aba-meu-pedido").addEventListener("click", abrirMeuPedido);
+    $("aba-cardapio").addEventListener("click", function () {
+      if (viewAtual === "view-meu-pedido") voltarDoMeuPedido();
+    });
+    $("btn-meu-pedido-voltar").addEventListener("click", voltarDoMeuPedido);
+    $("btn-limpar-concluidos").addEventListener("click", function () {
+      pedidosSalvos = limparPedidosConcluidos(pedidosSalvos);
+      persistirPedidosSalvos();
+      atualizarAbaMeuPedido();
+      renderizarMeuPedido();
+    });
+    document.addEventListener("visibilitychange", function () {
+      // Voltou para a página com a aba aberta: atualiza na hora.
+      // Escondida, o tick do polling simplesmente não busca nada.
+      if (!document.hidden && viewAtual === "view-meu-pedido" && !DEMO) {
+        atualizarStatusMeusPedidos();
+      }
+    });
     $("btn-novo-pedido").addEventListener("click", function () {
       pararAcompanhamento();
       pedidoAtual = null;
@@ -2083,7 +2819,13 @@ window.CATALOGO_CONFIG = {
     aplicarCabecalho();
     preencherBairros();
     renderizarProdutos();
-    mostrarView("view-catalogo");
+    if (viewAtual === "view-meu-pedido") {
+      viewRetornoMeuPedido = "view-catalogo";
+      atualizarAbaMeuPedido();
+      atualizarBarraCarrinho();
+    } else {
+      mostrarView("view-catalogo");
+    }
   }
 
   function iniciar() {
@@ -2091,6 +2833,7 @@ window.CATALOGO_CONFIG = {
     if (DEMO) {
       $("demo-banner").hidden = false;
       dadosDemo();
+      carregarPedidosSalvos(); // chave própria da demonstração
       if (!planoPermitePedidos()) { mostrarLojaIndisponivel(); return; }
       abrirCatalogo();
       return;
@@ -2108,6 +2851,9 @@ window.CATALOGO_CONFIG = {
       return;
     }
 
+    // Pedidos salvos desta loja já aparecem na aba, mesmo enquanto o
+    // catálogo carrega (ou se a loja estiver fechada/indisponível).
+    carregarPedidosSalvos();
     mostrarMensagem("Carregando catálogo…", "Só um instante.", { carregando: true });
 
     buscarDocumento("slugs/" + slug).then(function (slugDoc) {
@@ -2175,6 +2921,7 @@ window.CATALOGO_CONFIG = {
   // esc() fica disponível para qualquer trecho futuro que monte HTML com
   // dados da loja/cliente; hoje a tela é montada com textContent (seguro).
   window.__catalogoEsc = esc;
+  window.__meuPedidoLogic = MeuPedidoLogic;
 
   if (document.readyState === "loading") {
     document.addEventListener("DOMContentLoaded", iniciar);
