@@ -212,6 +212,8 @@ window.CATALOGO_CONFIG = {
    Mesmo login, mesmas coleções e mesmas regras do app Android:
    estabelecimentos/ (privado), catalogos/ (espelho público), produtos,
    ingredientes, bairros, comandas, motoboys, mensagens, planos,
+   referencias (nome atual da rua x nome antigo/apelido, privada:
+   loja e motoboys vinculados cadastram/pesquisam),
    config/sistema, admins.
    Perfil da loja (v1.31): questionário guiado ao criar conta (ou loja
    antiga sem tipoLoja, uma vez, pulável) — tipoLoja/segmento/
@@ -257,6 +259,7 @@ window.CATALOGO_CONFIG = {
   var perfil = null;       // documento estabelecimentos/{uid}
   var comandas = [], produtos = [], bairros = [], motoboys = [], mensagens = [];
   var ingredientes = [];
+  var referencias = [], buscaReferencias = "";
   // Questionário de perfil: uma vez por conta nesta sessão (pular/
   // concluir grava questionarioPerfilVisto e não insiste).
   var questionarioDecididoSessao = false, questionarioAberto = false;
@@ -315,6 +318,62 @@ window.CATALOGO_CONFIG = {
     if (/Failed to fetch|NetworkError/i.test(msg)) return "Sem conexão com o servidor. Confira a internet e tente de novo.";
     return msg.length <= 300 ? msg : "Erro do servidor. Tente novamente.";
   }
+/* ============================================================
+     REFERENCIA-LOGIC:START
+     Referências de rua (lógica pura, sem DOM/rede, extraível para
+     teste em Node; mesma regra nos apps — ReferenciaLogic.java):
+     o motoboy pesquisa pelo nome antigo/apelido ("antiga Rua 10")
+     e acha o nome atual ("Rua Benedito Moretti"). Busca sem
+     acento/caixa, número por extenso vira dígito ("rua dez").
+     ============================================================ */
+  var REFERENCIA_NUMEROS = { um: "1", uma: "1", dois: "2", duas: "2",
+    tres: "3", quatro: "4", cinco: "5", seis: "6", sete: "7", oito: "8",
+    nove: "9", dez: "10", onze: "11", doze: "12", treze: "13",
+    quatorze: "14", catorze: "14", quinze: "15", dezesseis: "16",
+    dezessete: "17", dezoito: "18", dezenove: "19", vinte: "20" };
+  function normalizarReferencia(s) {
+    var limpo = String(s == null ? "" : s)
+      .normalize("NFD").replace(/[\u0300-\u036f]/g, "")
+      .toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+    if (!limpo) return "";
+    return limpo.split(" ").map(function (p) {
+      return REFERENCIA_NUMEROS[p] || p;
+    }).join(" ");
+  }
+  function referenciaCorresponde(r, busca) {
+    var q = normalizarReferencia(busca);
+    if (!q) return true;
+    var alvo = normalizarReferencia(r && r.ruaAtual) + " " +
+      normalizarReferencia(r && r.nomeAntigo) + " " +
+      normalizarReferencia(r && r.bairro) + " " +
+      normalizarReferencia(r && r.cidade);
+    return q.split(" ").every(function (p) {
+      return alvo.indexOf(p) >= 0;
+    });
+  }
+  function referenciaEnderecoWaze(r) {
+    return [texto(r && r.ruaAtual), texto(r && r.bairro),
+      texto(r && r.cidade)].filter(Boolean).join(" - ");
+  }
+  function referenciaErroValidacao(ruaAtual, nomeAntigo, bairro, cidade,
+                                   observacao) {
+    if (!texto(ruaAtual)) return "Preencha o nome atual da rua.";
+    if (!texto(nomeAntigo)) {
+      return "Preencha o nome antigo ou apelido (ex.: antiga Rua 10).";
+    }
+    if (!texto(bairro)) return "Preencha o bairro.";
+    if (texto(ruaAtual).length > 120 || texto(nomeAntigo).length > 120) {
+      return "Nome da rua muito longo (máximo 120 caracteres).";
+    }
+    if (texto(bairro).length > 80 || texto(cidade).length > 80) {
+      return "Bairro/cidade muito longo (máximo 80 caracteres).";
+    }
+    if (texto(observacao).length > 300) {
+      return "Ponto de referência muito longo (máximo 300 caracteres).";
+    }
+    return "";
+  }
+  /* REFERENCIA-LOGIC:END */
   function carregarAlertados() {
     try { return new Set(JSON.parse(localStorage.getItem(ALERTED_KEY) || "[]")); }
     catch (e) { return new Set(); }
@@ -740,6 +799,7 @@ window.CATALOGO_CONFIG = {
     }
     var db = { users: {}, estabelecimentos: {}, catalogos: {}, slugs: {},
       codigos: {}, motoboys: {}, produtos: {}, ingredientes: {},
+      referencias: {},
       bairros: {}, comandas: {},
       mensagens: {}, planos: {}, config: {}, admins: {}, pagamentos: {} };
     var minha = loja("demo-loja", "Loja Demonstração", "loja-demonstracao", {
@@ -810,6 +870,12 @@ window.CATALOGO_CONFIG = {
     db.pagamentos["demo-pag-alvo"] = { estabelecimentoId: alvo, planoId: "demo-plano-mensal",
       planoNome: "Mensal", valor: 49.9, dias: 30, status: "aprovado",
       createdAtMillis: now - DIA, updatedAtMillis: now - DIA };
+    db.referencias["demo-ref-alvo"] = { estabelecimentoId: alvo,
+      ruaAtual: "Rua Fictícia", nomeAntigo: "antiga Rua 99",
+      bairro: "Centro", cidade: "", observacao: "",
+      createdBy: alvo, createdByTipo: "estabelecimento",
+      createdByNome: "Loja fictícia",
+      createdAtMillis: now, updatedAtMillis: now };
     db.motoboys["demo-motoboy-alvo"] = { estabelecimentoId: alvo,
       nome: "Motoboy da loja fictícia", telefone: "(11) 90000-0010",
       email: "motoboy.teste@exemplo.com", vinculado: true, online: false };
@@ -848,6 +914,28 @@ window.CATALOGO_CONFIG = {
         nome: ing[1], precoAdicional: ing[2], disponivel: true,
         ordem: i + 1, createdAtMillis: now, updatedAtMillis: now };
     });
+    // Referências de rua da demonstração, incluindo o exemplo do
+    // Maxx; uma da loja e uma do motoboy. Só demonstração.
+    db.referencias["demo-ref-1"] = { estabelecimentoId: "demo-loja",
+      ruaAtual: "Rua Benedito Moretti", nomeAntigo: "antiga Rua 10",
+      bairro: "Residencial Liberdade", cidade: "Moreira César",
+      observacao: "Perto da praça do bairro (demonstração).",
+      createdBy: "demo-loja", createdByTipo: "estabelecimento",
+      createdByNome: "Loja Demonstração",
+      createdAtMillis: now, updatedAtMillis: now };
+    db.referencias["demo-ref-2"] = { estabelecimentoId: "demo-loja",
+      ruaAtual: "Rua das Flores", nomeAntigo: "antiga Rua 3",
+      bairro: "Centro", cidade: "Moreira César", observacao: "",
+      createdBy: "demo-motoboy", createdByTipo: "motoboy",
+      createdByNome: "Motoboy Demonstração",
+      createdAtMillis: now, updatedAtMillis: now };
+    db.referencias["demo-ref-3"] = { estabelecimentoId: "demo-loja",
+      ruaAtual: "Avenida Central", nomeAntigo: "avenida do comércio",
+      bairro: "Centro", cidade: "",
+      observacao: "Em frente ao mercado (demonstração).",
+      createdBy: "demo-loja", createdByTipo: "estabelecimento",
+      createdByNome: "Loja Demonstração",
+      createdAtMillis: now, updatedAtMillis: now };
     // Muitos bairros de propósito: testa a busca na janela da comanda manual.
     ["Centro", "Jardim das Flores", "Vila Nova", "Parque Industrial", "Alto da Serra",
      "Beira Rio", "Cidade Alta", "Distrito Norte", "Estação", "Fazenda Velha",
@@ -1804,7 +1892,7 @@ window.CATALOGO_CONFIG = {
       window.location.href = window.location.pathname;
       return;
     }
-    session = null; perfil = null; ingredientes = [];
+    session = null; perfil = null; ingredientes = []; referencias = [];
     questionarioDecididoSessao = false; questionarioAberto = false;
     questionarioUid = "";
     salvarSessao();
@@ -1835,7 +1923,10 @@ window.CATALOGO_CONFIG = {
       // Ingredientes (v1.31): se as regras novas ainda não foram
       // publicadas, mantém a lista atual e o resto funciona.
       queryEquals("ingredientes", "estabelecimentoId", session.uid, 300)
-        .catch(function () { return ingredientes; })
+        .catch(function () { return ingredientes; }),
+      // Referências de rua: sem as regras v2.5, mantém a lista atual.
+      queryEquals("referencias", "estabelecimentoId", session.uid, 500)
+        .catch(function () { return referencias; })
     ]).then(function (r) {
       comandas = r[0].sort(function (a, b) { return num(b.createdAtMillis) - num(a.createdAtMillis); });
       produtos = r[1].sort(ordenar); bairros = r[2].sort(ordenar);
@@ -1845,6 +1936,10 @@ window.CATALOGO_CONFIG = {
       isAdmin = !!r[7];
       mensagens = r[8].sort(function (a, b) { return num(a.createdAtMillis) - num(b.createdAtMillis); });
       ingredientes = r[9].sort(ordenar);
+      referencias = r[10].sort(function (a, b) {
+        return texto(a.ruaAtual).localeCompare(texto(b.ruaAtual), "pt-BR") ||
+          texto(a.nomeAntigo).localeCompare(texto(b.nomeAntigo), "pt-BR");
+      });
       if (perfil && !perfil.codigoPareamento) perfil.codigoPareamento = session.codigoPareamento;
       backfillEmailCadastro(false); // loja antiga: registra o e-mail p/ o Admin
       sincronizarAbertoEfetivo(); // horário automático: aberto=efetivo
@@ -1893,7 +1988,7 @@ window.CATALOGO_CONFIG = {
     if (ehAlimentacao()) abas.push(["ingredientes", "Ingredientes", 0]);
     else if (view === "ingredientes") view = "produtos";
     abas.push(["bairros", "Bairros", 0], ["motoboys", "Motoboys", chat],
-      ["conta", "Conta", 0]);
+      ["referencias", "Referências", 0], ["conta", "Conta", 0]);
     if (isAdmin) abas.push(["admin", "Admin", 0]);
     var foto = fotoSegura(perfil && perfil.fotoPerfil);
     $("app").innerHTML =
@@ -1924,7 +2019,8 @@ window.CATALOGO_CONFIG = {
     $("btn-sair").onclick = sair;
     ({ pedidos: renderPedidos, produtos: renderProdutos,
        ingredientes: renderIngredientes, bairros: renderBairros,
-       motoboys: renderMotoboys, conta: renderConta, admin: renderAdmin }[view] ||
+       motoboys: renderMotoboys, referencias: renderReferencias,
+       conta: renderConta, admin: renderAdmin }[view] ||
       renderPedidos)();
     talvezAbrirQuestionario();
   }
@@ -3594,6 +3690,145 @@ window.CATALOGO_CONFIG = {
     };
   }
 
+  /* ---------------- referências de rua ----------------
+     Nome atual x nome antigo/apelido; a loja cadastra/edita/exclui
+     qualquer uma dela e o motoboy pesquisa/cadastra no app dele. */
+  function renderReferencias() {
+    var filtradas = referencias.filter(function (r) {
+      return referenciaCorresponde(r, buscaReferencias);
+    });
+    $("main").innerHTML = titulo("Referências",
+        "Nome atual da rua e como ela é conhecida (nome antigo ou " +
+        "apelido). O motoboy pesquisa pelo apelido na aba Referências " +
+        "do aplicativo dele; ele também pode cadastrar por lá.") +
+      '<div class="row" style="margin-bottom:1rem">' +
+      '<input id="ref-busca" placeholder="Buscar: antiga Rua 10, nome da rua ou bairro" ' +
+      'value="' + esc(buscaReferencias) + '" autocomplete="off" ' +
+      'style="flex:3;background:var(--card2);color:var(--text);border:1px solid #2b3a4a;border-radius:12px;padding:.8rem">' +
+      '<button class="btn btn-primario fix" id="nova-referencia">+ Nova referência</button></div>' +
+      (filtradas.length ? '<div class="grid">' + filtradas.map(function (r) {
+        var local = [texto(r.bairro), texto(r.cidade)].filter(Boolean).join(" - ");
+        return '<article class="card"><strong>' + esc(r.ruaAtual) + "</strong>" +
+          '<p style="color:var(--yellow);font-weight:800;margin:.3rem 0">Conhecida como: ' +
+          esc(r.nomeAntigo) + "</p>" +
+          (local ? '<p class="muted">' + esc(local) + "</p>" : "") +
+          (texto(r.observacao) ? '<p class="muted">📍 ' + esc(r.observacao) + "</p>" : "") +
+          (texto(r.createdByNome) ? '<p class="muted small">Cadastrada por ' +
+            esc(r.createdByNome) +
+            (r.createdByTipo === "motoboy" ? " (motoboy)" : " (loja)") + "</p>" : "") +
+          '<div class="row"><a class="btn btn-primario" style="text-align:center;text-decoration:none" target="_blank" rel="noopener" href="https://waze.com/ul?q=' +
+          encodeURIComponent(referenciaEnderecoWaze(r)) +
+          '&navigate=yes">🧭 Abrir rota no Waze</a>' +
+          '<button class="btn" data-editar-referencia="' + esc(r.id) + '">Editar</button>' +
+          '<button class="btn btn-vermelho" data-excluir-referencia="' + esc(r.id) +
+          '">Excluir</button></div></article>';
+      }).join("") + "</div>"
+      : '<div class="card"><p class="muted">' +
+        (referencias.length
+          ? "Nenhuma referência encontrada para \"" + esc(texto(buscaReferencias)) +
+            "\". Confira a escrita ou cadastre uma nova."
+          : "Nenhuma referência cadastrada ainda. Cadastre o nome atual e o " +
+            "nome antigo/apelido (ex.: Rua Benedito Moretti = antiga Rua 10).") +
+        "</p></div>");
+    $("nova-referencia").onclick = function () { renderReferenciaForm(null); };
+    var busca = $("ref-busca");
+    busca.oninput = function () {
+      buscaReferencias = busca.value;
+      var pos = busca.selectionStart;
+      renderReferencias();
+      var nova = $("ref-busca");
+      nova.focus();
+      try { nova.setSelectionRange(pos, pos); } catch (e) {}
+    };
+    document.querySelectorAll("[data-editar-referencia]").forEach(function (b) {
+      b.onclick = function () {
+        renderReferenciaForm(referencias.find(function (x) {
+          return x.id === b.getAttribute("data-editar-referencia");
+        }));
+      };
+    });
+    document.querySelectorAll("[data-excluir-referencia]").forEach(function (b) {
+      b.onclick = function () {
+        var r = referencias.find(function (x) {
+          return x.id === b.getAttribute("data-excluir-referencia");
+        });
+        if (!r) return;
+        if (!confirm('Excluir "' + r.ruaAtual + '" (conhecida como ' +
+            r.nomeAntigo + ")?\\n\\nSome para a loja e para os motoboys dela.")) return;
+        deleteDoc("referencias", r.id).then(function () {
+          toast("Referência excluída.");
+          return atualizar(false);
+        }).catch(function (e) { alert(erroAmigavel(e)); });
+      };
+    });
+  }
+  function renderReferenciaForm(r) {
+    formAberto = true;
+    $("main").innerHTML = titulo(r ? "Editar referência" : "Nova referência",
+        "Nome atual da rua e como ela é conhecida (nome antigo ou apelido).") +
+      '<form id="form-referencia" class="card">' +
+      campo("Nome atual da rua *",
+        '<input id="r-rua" required placeholder="Rua Benedito Moretti" value="' +
+        esc(r && r.ruaAtual || "") + '">') +
+      campo("Nome antigo / apelido *",
+        '<input id="r-antigo" required placeholder="antiga Rua 10" value="' +
+        esc(r && r.nomeAntigo || "") + '">') +
+      campo("Bairro *",
+        '<input id="r-bairro" required placeholder="Residencial Liberdade" value="' +
+        esc(r && r.bairro || "") + '">') +
+      campo("Cidade (opcional)",
+        '<input id="r-cidade" placeholder="Moreira César" value="' +
+        esc(r && r.cidade || "") + '">') +
+      campo("Ponto de referência (opcional)",
+        '<input id="r-obs" placeholder="Perto da praça" value="' +
+        esc(r && r.observacao || "") + '">') +
+      '<div class="row"><button class="btn" type="button" id="r-voltar">Voltar</button>' +
+      (r ? '<button class="btn btn-vermelho" type="button" id="r-excluir">Excluir referência</button>' : "") +
+      '<button class="btn btn-primario" type="submit">Salvar referência</button></div></form>';
+    $("r-voltar").onclick = function () { formAberto = false; render(); };
+    if (r) $("r-excluir").onclick = function () {
+      if (!confirm('Excluir "' + r.ruaAtual + '" (conhecida como ' +
+          r.nomeAntigo + ")?")) return;
+      deleteDoc("referencias", r.id).then(function () {
+        toast("Referência excluída."); formAberto = false;
+        return atualizar(false);
+      }).catch(function (e) { alert(erroAmigavel(e)); });
+    };
+    $("form-referencia").onsubmit = function (ev) {
+      ev.preventDefault();
+      var rua = texto($("r-rua").value), antigo = texto($("r-antigo").value);
+      var bairro = texto($("r-bairro").value), cidade = texto($("r-cidade").value);
+      var obs = texto($("r-obs").value);
+      var erro = referenciaErroValidacao(rua, antigo, bairro, cidade, obs);
+      if (erro) return alert(erro);
+      var now = Date.now();
+      var fields = r ? {
+        // Update parcial: criador não muda (regras v2.5).
+        ruaAtual: rua, nomeAntigo: antigo, bairro: bairro,
+        cidade: cidade, observacao: obs, updatedAtMillis: now
+      } : {
+        estabelecimentoId: session.uid, ruaAtual: rua, nomeAntigo: antigo,
+        bairro: bairro, cidade: cidade, observacao: obs,
+        createdBy: session.uid, createdByTipo: "estabelecimento",
+        createdByNome: texto(perfil && perfil.nome) || texto(session.nome),
+        createdAtMillis: now, updatedAtMillis: now
+      };
+      if (!r && fields.createdByNome.length > 80) {
+        fields.createdByNome = fields.createdByNome.slice(0, 80);
+      }
+      (r ? updateDoc("referencias", r.id, fields)
+        : createDoc("referencias", null, fields))
+        .then(function () {
+          toast("Referência salva."); formAberto = false;
+          return atualizar(false);
+        }).catch(function (e) {
+          alert(erroAmigavel(e) +
+            "\\n\\nSe as regras novas (v2.5) ainda não foram publicadas, " +
+            "publique primeiro e tente de novo.");
+        });
+    };
+  }
+
   /* ---------------- motoboys e chat ---------------- */
   function renderMotoboys() {
     if (chatMotoboyId) return renderChat();
@@ -4651,6 +4886,7 @@ window.CATALOGO_CONFIG = {
     // Filhos primeiro, nesta ordem; estabelecimentos por último.
     var passos = [
       ["produtos", "estabelecimentoId"], ["ingredientes", "estabelecimentoId"],
+      ["referencias", "estabelecimentoId"],
       ["bairros", "estabelecimentoId"],
       ["comandas", "estabelecimentoId"], ["mensagens", "estabelecimentoId"],
       ["pagamentos", "estabelecimentoId"], ["motoboys", "estabelecimentoId"],
@@ -4683,6 +4919,7 @@ window.CATALOGO_CONFIG = {
       '" é IRREVERSÍVEL e não tem desfazer.</div>' +
       "<p>Serão apagados para sempre: o cadastro da loja e o catálogo " +
       "(o link para de funcionar), produtos, ingredientes, bairros, " +
+      "referências de rua, " +
       "pedidos/comandas, " +
       "mensagens do chat, pagamentos, motoboys vinculados, endereço do " +
       "catálogo e código de pareamento.</p>" +
