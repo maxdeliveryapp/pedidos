@@ -1426,6 +1426,13 @@ window.CATALOGO_CONFIG = {
     if (assinante.length === 8 && assinante[0] < "2") return null;
     return "55" + d;
   }
+  // "R$ 59,90" com o mesmo arredondamento do app (centavos).
+  function moneyMsg(v) {
+    var centavos = Math.round(num(v) * 100);
+    var reais = Math.floor(centavos / 100);
+    var cents = Math.abs(centavos % 100);
+    return "R$ " + reais + "," + (cents < 10 ? "0" : "") + cents;
+  }
   function mensagemNotificarCliente(c, lojaNome) {
     var contexto = notificarClienteContexto(c);
     var cliente = texto(c.clienteNome), loja = texto(lojaNome);
@@ -1447,10 +1454,32 @@ window.CATALOGO_CONFIG = {
     }
     var itens = texto(itensTexto(c));
     if (itens) msg += "\n\nItens:\n" + itens;
-    if (num(c.total) > 0) {
-      // Mesmo formato do app ("R$ 59,90", sem espaço inseparável).
-      msg += "\n\nTotal: R$ " + num(c.total).toFixed(2).replace(".", ",");
+    // Bloco de valores abaixo dos itens (v1.27), igual ao app:
+    // subtotal, taxa de entrega (retirada: sem taxa), total e forma
+    // de pagamento (com "troco para" quando houver).
+    var retirada = contexto === "retirada_pronta";
+    var taxa = num(c.taxaEntrega), total = num(c.total);
+    var sub = num(c.subtotal) > 0 ? num(c.subtotal)
+      : (num(c.valorPedido) > 0 ? num(c.valorPedido)
+        : (total > taxa ? total - taxa : 0));
+    var valores = "";
+    if (sub > 0) valores += "\nSubtotal: " + moneyMsg(sub);
+    if (retirada) {
+      if (sub > 0 || total > 0) {
+        valores += "\nRetirada no local — sem taxa de entrega";
+      }
+    } else if (sub > 0 || total > 0) {
+      valores += "\nTaxa de entrega: " + moneyMsg(taxa);
     }
+    if (total > 0) valores += "\nTotal: " + moneyMsg(total);
+    var pagamento = texto(c.formaPagamento);
+    if (pagamento) {
+      valores += "\nPagamento: " + pagamento;
+      if (pagamento.toLowerCase() === "dinheiro" && num(c.trocoPara) > 0) {
+        valores += " — troco para " + moneyMsg(num(c.trocoPara));
+      }
+    }
+    if (valores) msg += "\n" + valores;
     msg += contexto === "retirada_pronta"
       ? "\n\nObrigado pela preferência!"
       : "\n\nLogo ele chega aí. Se precisar, responda por aqui.";
