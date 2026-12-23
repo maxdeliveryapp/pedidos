@@ -559,6 +559,78 @@ body[data-tema="escuro"] .meu-pedido-retirada-codigo { color: var(--accent); }
 .meu-pedido-remover { padding: .5rem .9rem; font-size: .9rem; }
 .meu-pedido-concluido { opacity: .92; }
 
+/* ---------- personalização: ingredientes e extras ---------- */
+.produto-personalizavel {
+  margin: .35rem 0 0; color: var(--accent-dark);
+  font-size: .85rem; font-weight: 700;
+}
+body[data-tema="escuro"] .produto-personalizavel { color: var(--accent); }
+.qtd-no-carrinho {
+  display: block; text-align: center;
+  color: var(--muted); font-size: .82rem; font-weight: 700;
+  margin-bottom: .3rem;
+}
+.checkout-item-detalhe { color: var(--muted); font-size: .88rem; margin-top: .15rem; overflow-wrap: anywhere; }
+.checkout-item-acoes { display: flex; gap: .45rem; margin-top: .4rem; flex-wrap: wrap; }
+.btn-linha {
+  border: 1px solid var(--border); background: var(--surface);
+  color: var(--accent-dark); border-radius: 999px;
+  font: inherit; font-size: .85rem; font-weight: 700;
+  padding: .32rem .8rem; cursor: pointer;
+}
+.btn-linha:hover { background: var(--accent-soft); }
+.btn-linha-remover { color: var(--erro); }
+body[data-tema="escuro"] .btn-linha { color: var(--accent); }
+body[data-tema="escuro"] .btn-linha-remover { color: #fca5a5; }
+
+.modal-overlay {
+  position: fixed; inset: 0; z-index: 40;
+  background: rgba(0, 0, 0, .55);
+  display: flex; align-items: flex-end; justify-content: center;
+  padding: 0;
+}
+.modal-overlay[hidden] { display: none; }
+.modal-card {
+  position: relative;
+  background: var(--surface); color: var(--text);
+  width: 100%; max-width: 560px; max-height: 92dvh; overflow-y: auto;
+  border-radius: 20px 20px 0 0;
+  padding: 1.2rem 1.1rem calc(1.1rem + env(safe-area-inset-bottom));
+  box-shadow: 0 -8px 32px rgba(0, 0, 0, .25);
+}
+@media (min-width: 640px) {
+  .modal-overlay { align-items: center; padding: 1rem; }
+  .modal-card { border-radius: 20px; }
+}
+.modal-fechar {
+  position: absolute; top: .6rem; right: .6rem;
+  width: 40px; height: 40px; border-radius: 50%;
+  border: 1px solid var(--border); background: var(--surface);
+  color: var(--text); font-size: 1.35rem; line-height: 1; cursor: pointer;
+}
+.modal-titulo { margin: 0 2.6rem .3rem 0; font-size: 1.3rem; overflow-wrap: anywhere; }
+.modal-descricao { margin: 0 0 .4rem; overflow-wrap: anywhere; }
+.modal-descricao:empty { display: none; }
+.pers-preco-base { margin: 0 0 .6rem; font-weight: 700; color: var(--accent-dark); }
+body[data-tema="escuro"] .pers-preco-base { color: var(--accent); }
+.pers-secao { margin-top: 1rem; }
+.pers-secao h3 { margin: 0 0 .2rem; font-size: 1.02rem; }
+.pers-ajuda { margin: 0 0 .55rem; font-size: .88rem; }
+.pers-opcao {
+  display: flex; align-items: center; gap: .65rem;
+  border: 1px solid var(--border); border-radius: 10px;
+  padding: .75rem .9rem; margin-bottom: .5rem;
+  cursor: pointer; font-weight: 600;
+}
+.pers-opcao input { width: 1.2rem; height: 1.2rem; accent-color: var(--accent); flex: 0 0 auto; }
+.pers-opcao:has(input:checked) { border-color: var(--accent); background: var(--accent-soft); }
+.pers-opcao-nome { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
+.pers-opcao-preco { flex: 0 0 auto; font-weight: 800; color: var(--accent-dark); white-space: nowrap; }
+body[data-tema="escuro"] .pers-opcao-preco { color: var(--accent); }
+.pers-resumo-preco { margin: 1rem 0 .7rem; color: var(--muted); font-size: .92rem; min-height: 1.2em; }
+.pers-rodape { display: flex; align-items: center; gap: .8rem; }
+.pers-btn-adicionar { flex: 1 1 auto; width: auto; }
+
 </style>
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ccircle cx='50' cy='50' r='46' fill='%23c2410c'/%3E%3Ctext x='50' y='66' font-size='52' text-anchor='middle' fill='white' font-family='sans-serif' font-weight='bold'%3EC%3C/text%3E%3C/svg%3E">
 </head>
@@ -661,7 +733,9 @@ body[data-tema="escuro"] .meu-pedido-retirada-codigo { color: var(--accent); }
           </div>
         </div>
 
-        <div class="card">
+        <!-- Seletor entrega/retirada: escondido quando a loja atende
+             só de um jeito (modosAtendimento, ver app.js). -->
+        <div class="card" id="card-tipo-entrega">
           <h3>Como você quer receber?</h3>
           <fieldset class="pagamentos">
             <legend class="sr-only">Entrega ou retirada</legend>
@@ -800,6 +874,39 @@ body[data-tema="escuro"] .meu-pedido-retirada-codigo { color: var(--accent); }
     </section>
   </main>
 
+  <!-- Personalização do item (alimentação): tirar ingredientes e
+       adicionar extras com preço. Conteúdo montado pelo app.js. -->
+  <div id="personalizacao-overlay" class="modal-overlay" hidden>
+    <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="pers-titulo">
+      <button type="button" id="pers-fechar" class="modal-fechar" aria-label="Fechar personalização">×</button>
+      <h2 id="pers-titulo" class="modal-titulo"></h2>
+      <p id="pers-descricao" class="muted modal-descricao"></p>
+      <p id="pers-preco-base" class="pers-preco-base"></p>
+
+      <div id="pers-remover-wrap" class="pers-secao" hidden>
+        <h3>Tirar ingrediente</h3>
+        <p class="muted pers-ajuda">Marque o que você <strong>não</strong> quer no seu pedido.</p>
+        <div id="pers-remover-lista"></div>
+      </div>
+
+      <div id="pers-extras-wrap" class="pers-secao" hidden>
+        <h3>Adicionar extra</h3>
+        <p class="muted pers-ajuda">Marque para adicionar (1 de cada extra por item).</p>
+        <div id="pers-extras-lista"></div>
+      </div>
+
+      <p id="pers-resumo-preco" class="pers-resumo-preco" aria-live="polite"></p>
+      <div class="pers-rodape">
+        <div class="qtd-controle" aria-label="Quantidade deste item">
+          <button type="button" id="pers-menos" aria-label="Diminuir quantidade">−</button>
+          <span class="qtd-valor" id="pers-qtd">1</span>
+          <button type="button" id="pers-mais" aria-label="Aumentar quantidade">+</button>
+        </div>
+        <button type="button" id="pers-adicionar" class="btn-primario pers-btn-adicionar">Adicionar</button>
+      </div>
+    </div>
+  </div>
+
   <!-- Barra fixa do carrinho -->
   <div id="cart-bar" class="cart-bar" hidden>
     <div class="cart-bar-info" aria-live="polite">
@@ -840,7 +947,17 @@ window.CATALOGO_CONFIG = {
      slugs/{slug}              -> estabelecimentoId
      catalogos/{id}            -> dados públicos da loja (NUNCA lê estabelecimentos/)
      produtos / bairros        -> consulta :runQuery por estabelecimentoId
+     ingredientes              -> idem (alimentação: tirar/adicionar extra);
+                                  se a leitura for negada (regras v2.3 ainda
+                                  não publicadas), degrada sem personalização
+                                  e o catálogo continua funcionando
      comandas                  -> cria o pedido (POST) e acompanha (GET, polling)
+   Perfil da loja (catalogos): tipoLoja (''|'alimentacao'|'produtos'),
+   segmento e modosAtendimento ('ambos'|'entrega'|'retirada'; ausente =
+   'ambos', lojas antigas). Personalização só em alimentação — com uma
+   exceção deliberada: tipo ausente/vazio mas produto com ingredientes
+   cadastrados personaliza (loja antiga que já cadastrou); tipo
+   'produtos' nunca personaliza, mesmo com ids antigos no produto.
    Aba "Meu pedido": referência do pedido salvo no localStorage por
    loja/slug (demo com chave própria), para fechar/reabrir e ver o status.
    Modo demonstração: config.js com placeholder OU ?demo=1 na URL
@@ -963,10 +1080,20 @@ window.CATALOGO_CONFIG = {
 
   /* ---------------- estado ---------------- */
   var loja = null;          // {id, nome, descricao, endereco, telefone, slug, aberto, pixChave, catalogoAtivo,
+                            //  tipoLoja, segmento, modosAtendimento,
                             //  planoStatus, planoVencimentoMillis, trialFimMillis} (plano: uso interno, nunca exibido)
-  var produtos = [];        // {id, nome, descricao, preco, categoria, fotoUrl, ordem}
+  var produtos = [];        // {id, nome, descricao, preco, categoria, fotoUrl, ordem, ingredientesIds, extrasIds}
+  var ingredientes = [];    // {id, nome, precoAdicional, disponivel, ordem} (coleção ingredientes)
+  var ingredientesPorId = {}; // id -> ingrediente
   var bairros = [];         // {id, nome, taxa, ordem}
-  var carrinho = {};        // produtoId -> {quantidade, precoUnitario, precoOriginal, promocao}
+  // Carrinho por LINHA: chave = produto + removidos + extras (ordenados).
+  // Cada linha guarda snapshot de preço (base com promoção da hora em que
+  // entrou + extras): {chave, produtoId, quantidade, precoBase,
+  // precoUnitario, precoOriginal, promocao, removidosIds, removidos,
+  // extrasIds, extras:[{id,nome,preco}]}. Item simples é a linha sem
+  // removidos/extras do produto.
+  var carrinho = {};
+  var personalizacaoAtual = null; // estado do modal de personalização
   var promocoesAtivasConhecidas = {}; // ids em promoção na última conferência (p/ detectar vencimento)
   var enviando = false;
   var pedidoAtual = null;   // {id, total, formaPagamento, trocoPara, enderecoResumo, itensLinhas, statusAtual, criadoEm}
@@ -1087,7 +1214,8 @@ window.CATALOGO_CONFIG = {
       lojaNome: mpTexto(bruto.lojaNome, 120),
       lojaSlug: mpTexto(bruto.lojaSlug, 120),
       total: Math.max(0, Math.round(mpNum(bruto.total) * 100) / 100),
-      itens: itensBrutos.map(function (linha) { return mpTexto(linha, 200); })
+      // 500: linha personalizada (sem X, +extra R$…) pode ser longa.
+      itens: itensBrutos.map(function (linha) { return mpTexto(linha, 500); })
         .filter(Boolean).slice(0, 30),
       status: status,
       motoboyNome: mpTexto(bruto.motoboyNome, 80),
@@ -1170,6 +1298,152 @@ window.CATALOGO_CONFIG = {
     proximoStatusDemo: proximoStatusDemo
   };
   /* MEU-PEDIDO-LOGIC:END */
+
+  /* ============================================================
+     PERSONALIZACAO-LOGIC:START
+     Lógica pura de perfil da loja + personalização (sem DOM/rede),
+     extraível para teste em Node.
+     - tipoLoja: '' | 'alimentacao' | 'produtos' (inválido vira '').
+     - modosAtendimento: 'ambos' | 'entrega' | 'retirada'
+       (ausente/vazio/inválido = 'ambos', lojas antigas).
+     - Personaliza: alimentação sempre (se houver o que resolver);
+       produtos NUNCA, mesmo com ids antigos; tipo ausente/vazio com
+       ingredientes cadastrados personaliza (loja antiga).
+     - Promoção incide sobre o preço base; extras somam depois:
+       precoUnitario = precoBase (c/ promoção) + soma dos extras.
+     - Linha do carrinho: chave produto+removidos+extras ordenados,
+       então a mesma personalização junta e personalizações
+       diferentes viram linhas separadas.
+     ============================================================ */
+  function plTexto(v) { return typeof v === "string" ? v.trim() : ""; }
+  function plNum(v) {
+    var n = typeof v === "number" ? v : parseFloat(v);
+    return isFinite(n) ? n : 0;
+  }
+  function plArredondar(v) { return Math.round((plNum(v) + Number.EPSILON) * 100) / 100; }
+  var plFmtMoeda = (typeof Intl !== "undefined")
+    ? new Intl.NumberFormat("pt-BR", { style: "currency", currency: "BRL" }) : null;
+  function plBrl(v) {
+    return plFmtMoeda ? plFmtMoeda.format(isFinite(v) ? v : 0)
+      : "R$ " + plArredondar(v).toFixed(2).replace(".", ",");
+  }
+
+  function normalizarTipoLoja(v) {
+    var t = plTexto(v).toLowerCase();
+    return (t === "alimentacao" || t === "produtos") ? t : "";
+  }
+  function normalizarModosAtendimento(v) {
+    var m = plTexto(v).toLowerCase();
+    return (m === "entrega" || m === "retirada") ? m : "ambos";
+  }
+  function permiteEntrega(modos) {
+    return normalizarModosAtendimento(modos) !== "retirada";
+  }
+  function permiteRetirada(modos) {
+    return normalizarModosAtendimento(modos) !== "entrega";
+  }
+  function podePersonalizarLoja(tipoLoja) {
+    return normalizarTipoLoja(tipoLoja) !== "produtos";
+  }
+
+  // Lista de ids sã: só strings não vazias (até 128), sem repetição,
+  // no máximo 100. Ausente/não-lista = [] (sem personalização).
+  function idsValidos(lista) {
+    var vistos = {};
+    var out = [];
+    (Array.isArray(lista) ? lista : []).forEach(function (id) {
+      id = plTexto(id);
+      if (!id || id.length > 128 || vistos[id] || out.length >= 100) return;
+      vistos[id] = true;
+      out.push(id);
+    });
+    return out;
+  }
+
+  // Resolve ingredientes/extras do produto contra a coleção carregada:
+  // ingrediente só entra se existir; extra só se existir E estiver
+  // disponível. Loja de produtos resolve vazio sempre.
+  function resolverPersonalizacao(produto, porId, tipoLoja) {
+    var vazia = { ingredientes: [], extras: [] };
+    if (!produto || !podePersonalizarLoja(tipoLoja)) return vazia;
+    porId = porId || {};
+    function resolver(ids, exigirDisponivel) {
+      return idsValidos(ids).map(function (id) { return porId[id]; })
+        .filter(function (ing) {
+          return !!ing && !!plTexto(ing.nome) &&
+            (!exigirDisponivel || ing.disponivel !== false);
+        });
+    }
+    return {
+      ingredientes: resolver(produto.ingredientesIds, false),
+      extras: resolver(produto.extrasIds, true)
+    };
+  }
+  function temPersonalizacao(resolvida) {
+    return !!(resolvida &&
+      ((resolvida.ingredientes || []).length || (resolvida.extras || []).length));
+  }
+
+  function precoUnitarioPersonalizado(precoBase, extras) {
+    var soma = (Array.isArray(extras) ? extras : []).reduce(function (s, e) {
+      return s + Math.max(0, plNum(e && e.preco));
+    }, 0);
+    return plArredondar(Math.max(0, plNum(precoBase)) + soma);
+  }
+
+  function chaveCarrinho(produtoId, removidosIds, extrasIds) {
+    function parte(ids) {
+      return idsValidos(ids).slice().sort()
+        .map(encodeURIComponent).join(",");
+    }
+    return encodeURIComponent(plTexto(produtoId)) +
+      "|sem:" + parte(removidosIds) + "|extra:" + parte(extrasIds);
+  }
+
+  // "sem cebola, +bacon R$ 4,00" (nomes como o lojista cadastrou).
+  function textoPersonalizacao(removidos, extras) {
+    var partes = [];
+    (Array.isArray(removidos) ? removidos : []).forEach(function (nome) {
+      nome = plTexto(nome);
+      if (nome) partes.push("sem " + nome);
+    });
+    (Array.isArray(extras) ? extras : []).forEach(function (e) {
+      var nome = plTexto(e && e.nome);
+      if (nome) partes.push("+" + nome + " " + plBrl(Math.max(0, plNum(e.preco))));
+    });
+    return partes.join(", ");
+  }
+
+  // Linha legível do pedido (itens / WhatsApp / confirmação / Meu pedido):
+  // "1x X-Burger (sem cebola, +bacon R$ 4,00) — R$ 23,90".
+  // Sem personalização, mantém o formato de sempre.
+  function textoItemPedido(item) {
+    item = item || {};
+    var partes = [];
+    if (item.promocao) partes.push("promoção");
+    var pers = textoPersonalizacao(item.removidos, item.extras);
+    if (pers) partes.push(pers);
+    return Math.max(0, Math.floor(plNum(item.quantidade))) + "x " +
+      plTexto(item.nome) +
+      (partes.length ? " (" + partes.join("; ") + ")" : "") +
+      " — " + plBrl(plNum(item.subtotal));
+  }
+
+  var PersonalizacaoLogic = {
+    normalizarTipoLoja: normalizarTipoLoja,
+    normalizarModosAtendimento: normalizarModosAtendimento,
+    permiteEntrega: permiteEntrega,
+    permiteRetirada: permiteRetirada,
+    podePersonalizarLoja: podePersonalizarLoja,
+    idsValidos: idsValidos,
+    resolverPersonalizacao: resolverPersonalizacao,
+    temPersonalizacao: temPersonalizacao,
+    precoUnitarioPersonalizado: precoUnitarioPersonalizado,
+    chaveCarrinho: chaveCarrinho,
+    textoPersonalizacao: textoPersonalizacao,
+    textoItemPedido: textoItemPedido
+  };
+  /* PERSONALIZACAO-LOGIC:END */
 
   /* ---------------- "Meu pedido" (persistência local) ----------------
      Só pedidos feitos neste navegador e nesta loja (chave por slug;
@@ -1552,18 +1826,43 @@ window.CATALOGO_CONFIG = {
       temaCatalogo: "escuro",
       estiloCatalogo: "grade",
       corCatalogo: "#0F766E",
+      // Demonstração é loja de alimentação, entrega e retirada.
+      tipoLoja: "alimentacao",
+      segmento: "Lanches e pizzas",
+      modosAtendimento: "ambos",
       planoStatus: "",
       planoVencimentoMillis: 0,
       trialFimMillis: 0
     };
-    // Pré-visualização interna da tela de indisponível: ?demo=1&plano=vencido
+    // Pré-visualizações internas: ?demo=1&plano=vencido (indisponível),
+    // &modo=entrega|retirada (atendimento único), &tipo=produtos
+    // (sem personalização, mesmo com ingredientes cadastrados).
     if (params.get("plano") === "vencido") {
       loja.planoStatus = "suspenso";
       loja.planoVencimentoMillis = Date.now() - 1000;
     }
+    if (params.get("modo")) {
+      loja.modosAtendimento = normalizarModosAtendimento(params.get("modo"));
+    }
+    if (params.get("tipo")) {
+      loja.tipoLoja = normalizarTipoLoja(params.get("tipo"));
+    }
+    // Ingredientes fictícios: os que vão no alimento e os extras pagos.
+    // "Molho trufado" está indisponível de propósito: não deve aparecer.
+    ingredientes = [
+      { id: "ing-cebola", nome: "cebola", precoAdicional: 0, disponivel: true, ordem: 1 },
+      { id: "ing-alface", nome: "alface", precoAdicional: 0, disponivel: true, ordem: 2 },
+      { id: "ing-tomate", nome: "tomate", precoAdicional: 0, disponivel: true, ordem: 3 },
+      { id: "ing-queijo", nome: "queijo", precoAdicional: 0, disponivel: true, ordem: 4 },
+      { id: "ing-bacon", nome: "bacon", precoAdicional: 4.0, disponivel: true, ordem: 5 },
+      { id: "ing-cheddar", nome: "cheddar", precoAdicional: 3.0, disponivel: true, ordem: 6 },
+      { id: "ing-ovo", nome: "ovo", precoAdicional: 2.5, disponivel: true, ordem: 7 },
+      { id: "ing-molho-trufado", nome: "molho trufado", precoAdicional: 6.0, disponivel: false, ordem: 8 }
+    ];
+    reconstruirMapaIngredientes();
     produtos = [
-      { id: "d1", nome: "X-Burger da Casa", descricao: "Hambúrguer 150g, queijo, alface, tomate e molho especial no pão brioche.", preco: 24.9, promocaoAtiva: true, precoPromocional: 19.9, promocaoFimMillis: Date.now() + 2 * 3600000 + 15 * 60000, categoria: "Lanches", fotoUrl: "data:image/svg+xml," + encodeURIComponent("<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 400 300'><rect width='400' height='300' fill='#134E4A'/><circle cx='200' cy='140' r='82' fill='#FDE68A'/><rect x='92' y='218' width='216' height='34' rx='17' fill='#FFFFFF'/></svg>"), ordem: 1 },
-      { id: "d2", nome: "X-Bacon Duplo", descricao: "Dois hambúrgueres, bacon crocante, cheddar e cebola caramelizada.", preco: 34.9, categoria: "Lanches", fotoUrl: "data:image/svg+xml," + encodeURIComponent("<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 400 300'><rect width='400' height='300' fill='#134E4A'/><circle cx='200' cy='140' r='82' fill='#FDE68A'/><rect x='92' y='218' width='216' height='34' rx='17' fill='#FFFFFF'/></svg>"), ordem: 2 },
+      { id: "d1", nome: "X-Burger da Casa", descricao: "Hambúrguer 150g, queijo, alface, tomate e molho especial no pão brioche.", preco: 24.9, promocaoAtiva: true, precoPromocional: 19.9, promocaoFimMillis: Date.now() + 2 * 3600000 + 15 * 60000, categoria: "Lanches", fotoUrl: "data:image/svg+xml," + encodeURIComponent("<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 400 300'><rect width='400' height='300' fill='#134E4A'/><circle cx='200' cy='140' r='82' fill='#FDE68A'/><rect x='92' y='218' width='216' height='34' rx='17' fill='#FFFFFF'/></svg>"), ordem: 1, ingredientesIds: ["ing-cebola", "ing-alface", "ing-tomate", "ing-queijo"], extrasIds: ["ing-bacon", "ing-cheddar", "ing-ovo", "ing-molho-trufado"] },
+      { id: "d2", nome: "X-Bacon Duplo", descricao: "Dois hambúrgueres, bacon crocante, cheddar e cebola caramelizada.", preco: 34.9, categoria: "Lanches", fotoUrl: "data:image/svg+xml," + encodeURIComponent("<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 400 300'><rect width='400' height='300' fill='#134E4A'/><circle cx='200' cy='140' r='82' fill='#FDE68A'/><rect x='92' y='218' width='216' height='34' rx='17' fill='#FFFFFF'/></svg>"), ordem: 2, ingredientesIds: ["ing-cebola", "ing-queijo"], extrasIds: ["ing-bacon", "ing-ovo"] },
       { id: "d3", nome: "Batata Frita Grande", descricao: "Porção generosa com páprica e maionese da casa.", preco: 18.0, categoria: "Lanches", fotoUrl: "data:image/svg+xml," + encodeURIComponent("<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 400 300'><rect width='400' height='300' fill='#134E4A'/><circle cx='200' cy='140' r='82' fill='#FDE68A'/><rect x='92' y='218' width='216' height='34' rx='17' fill='#FFFFFF'/></svg>"), ordem: 3 },
       { id: "d4", nome: "Pizza Marguerita", descricao: "Molho de tomate, mussarela, manjericão fresco e azeite. 8 fatias.", preco: 49.9, categoria: "Pizzas", fotoUrl: "", ordem: 1 },
       { id: "d5", nome: "Pizza Calabresa", descricao: "Calabresa fatiada, cebola, mussarela e orégano. 8 fatias.", preco: 54.9, categoria: "Pizzas", fotoUrl: "", ordem: 2 },
@@ -1704,6 +2003,32 @@ window.CATALOGO_CONFIG = {
               campos.promocao = vBool(true);
               campos.precoOriginal = vNum(item.precoOriginal);
             }
+            // Personalização (só quando houve tirar/extra): removidos
+            // são nomes, extras nome+preço; preco continua sendo o
+            // unitário final (compatibilidade) e precoBase é a base
+            // cobrada (promoção incide nela; extras somam depois).
+            if ((item.removidos && item.removidos.length) ||
+                (item.extras && item.extras.length)) {
+              campos.removidos = {
+                arrayValue: { values: (item.removidos || []).map(vStr) }
+              };
+              campos.extras = {
+                arrayValue: {
+                  values: (item.extras || []).map(function (extra) {
+                    return {
+                      mapValue: {
+                        fields: {
+                          nome: vStr(extra.nome),
+                          preco: vNum(extra.preco)
+                        }
+                      }
+                    };
+                  })
+                }
+              };
+              campos.precoBase = vNum(item.precoBase);
+              campos.precoUnitario = vNum(item.precoUnitario);
+            }
             return { mapValue: { fields: campos } };
           })
         }
@@ -1769,9 +2094,40 @@ window.CATALOGO_CONFIG = {
         promocaoFimMillis: Math.max(0, Math.floor(num(d.promocaoFimMillis))),
         categoria: texto(d.categoria) || "Cardápio",
         fotoUrl: urlFotoSegura(d.fotoUrl),
+        ordem: num(d.ordem, 9999),
+        // Ausente = sem personalização (produto antigo).
+        ingredientesIds: idsValidos(d.ingredientesIds),
+        extrasIds: idsValidos(d.extrasIds)
+      };
+    }).sort(ordenarPorOrdemENome);
+  }
+
+  function reconstruirMapaIngredientes() {
+    ingredientesPorId = {};
+    ingredientes.forEach(function (ing) { ingredientesPorId[ing.id] = ing; });
+  }
+
+  function normalizarIngredientes(docs) {
+    return (Array.isArray(docs) ? docs : []).filter(function (d) {
+      return texto(d.nome);
+    }).map(function (d) {
+      return {
+        id: d.__id,
+        nome: texto(d.nome).slice(0, 60),
+        precoAdicional: Math.min(10000, Math.max(0, arredondar(num(d.precoAdicional)))),
+        disponivel: d.disponivel !== false,
         ordem: num(d.ordem, 9999)
       };
     }).sort(ordenarPorOrdemENome);
+  }
+
+  // Personalização resolvida de um produto nesta loja (ver decisão no
+  // topo: produtos nunca; tipo ausente com ingredientes, sim).
+  function personalizacaoDoProduto(produto) {
+    return resolverPersonalizacao(produto, ingredientesPorId, loja && loja.tipoLoja);
+  }
+  function produtoPersonalizavel(produto) {
+    return temPersonalizacao(personalizacaoDoProduto(produto));
   }
 
   function normalizarBairros(docs) {
@@ -1881,9 +2237,12 @@ window.CATALOGO_CONFIG = {
     } else {
       aviso.hidden = true;
     }
-    $("rodape-texto").textContent = (loja.nome && planoPermitePedidos())
-      ? "Peça pelo catálogo online da " + loja.nome + " e receba em casa."
-      : "Peça pelo catálogo online e receba em casa.";
+    var modoLoja = normalizarModosAtendimento(loja.modosAtendimento);
+    $("rodape-texto").textContent = !(loja.nome && planoPermitePedidos())
+      ? "Peça pelo catálogo online e receba em casa."
+      : modoLoja === "retirada"
+        ? "Peça pelo catálogo online da " + loja.nome + " e retire na loja."
+        : "Peça pelo catálogo online da " + loja.nome + " e receba em casa.";
   }
 
   /* ---------------- catálogo ---------------- */
@@ -1916,40 +2275,111 @@ window.CATALOGO_CONFIG = {
     return new Date(fim).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" });
   }
 
+  // Quantidade total do produto, somando todas as linhas dele.
   function qtdNoCarrinho(id) {
-    var e = carrinho[id];
-    return e ? e.quantidade : 0;
+    return Object.keys(carrinho).reduce(function (s, chave) {
+      var e = carrinho[chave];
+      return s + (e.produtoId === id ? e.quantidade : 0);
+    }, 0);
   }
 
+  function produtoPorId(id) {
+    return produtos.filter(function (p) { return p.id === id; })[0] || null;
+  }
+
+  // Adiciona (ou junta, se a mesma personalização já está no carrinho)
+  // uma linha. Preço é snapshot: base com a promoção da hora (ou o
+  // snapshot herdado ao editar uma linha) + extras escolhidos.
+  // opcoes: {quantidade, removidos:[ing], extras:[ing],
+  //          chaveEditar, snapshot:{precoBase,precoOriginal,promocao}}
+  function adicionarAoCarrinho(produto, opcoes) {
+    opcoes = opcoes || {};
+    var removidos = opcoes.removidos || [];
+    var extras = opcoes.extras || [];
+    var qtd = Math.max(1, Math.min(99, Math.floor(num(opcoes.quantidade, 1))));
+    var chave = chaveCarrinho(produto.id,
+      removidos.map(function (i) { return i.id; }),
+      extras.map(function (i) { return i.id; }));
+    if (opcoes.chaveEditar && opcoes.chaveEditar !== chave) {
+      delete carrinho[opcoes.chaveEditar]; // editar trocou a personalização
+    }
+    var existente = carrinho[chave];
+    if (existente && opcoes.chaveEditar !== chave) {
+      // Mesma personalização já no carrinho (adicionando de novo ou
+      // editando uma linha até ela virar igual a outra): junta na
+      // linha existente, mantendo o snapshot dela.
+      existente.quantidade = Math.min(99, existente.quantidade + qtd);
+      return existente;
+    }
+    var snap = opcoes.snapshot || {};
+    var precoBase = isFinite(snap.precoBase)
+      ? arredondar(snap.precoBase) : precoAtual(produto);
+    var extrasSnapshot = extras.map(function (ing) {
+      return { id: ing.id, nome: ing.nome, preco: arredondar(ing.precoAdicional) };
+    });
+    carrinho[chave] = {
+      chave: chave,
+      produtoId: produto.id,
+      quantidade: qtd,
+      precoBase: precoBase,
+      precoUnitario: precoUnitarioPersonalizado(precoBase, extrasSnapshot),
+      precoOriginal: isFinite(snap.precoOriginal)
+        ? arredondar(snap.precoOriginal) : produto.preco,
+      promocao: typeof snap.promocao === "boolean"
+        ? snap.promocao : promocaoAtiva(produto),
+      removidosIds: removidos.map(function (i) { return i.id; }),
+      removidos: removidos.map(function (i) { return i.nome; }),
+      extrasIds: extras.map(function (i) { return i.id; }),
+      extras: extrasSnapshot
+    };
+    return carrinho[chave];
+  }
+
+  // Item simples (sem personalização): fluxo de sempre, na linha
+  // sem removidos/extras do produto.
   function definirQtd(produto, qtd) {
     qtd = Math.max(0, Math.min(99, Math.floor(num(qtd))));
-    if (qtd === 0) { delete carrinho[produto.id]; return; }
-    var atual = carrinho[produto.id];
+    var chave = chaveCarrinho(produto.id, [], []);
+    if (qtd === 0) { delete carrinho[chave]; return; }
+    var atual = carrinho[chave];
     if (atual) {
       atual.quantidade = qtd; // mantém o preço de quando entrou no carrinho
     } else {
-      var promo = promocaoAtiva(produto);
-      carrinho[produto.id] = {
-        quantidade: qtd,
-        precoUnitario: precoAtual(produto),
-        precoOriginal: produto.preco,
-        promocao: promo
-      };
+      adicionarAoCarrinho(produto, { quantidade: qtd });
     }
   }
 
+  function definirQtdLinha(chave, qtd) {
+    qtd = Math.max(0, Math.min(99, Math.floor(num(qtd))));
+    if (!carrinho[chave]) return;
+    if (qtd === 0) delete carrinho[chave];
+    else carrinho[chave].quantidade = qtd;
+  }
+
   function itensDoCarrinho() {
-    return produtos.filter(function (p) { return qtdNoCarrinho(p.id) > 0; })
-      .map(function (p) {
-        var e = carrinho[p.id];
-        return {
-          produto: p, quantidade: e.quantidade,
-          precoUnitario: e.precoUnitario, precoOriginal: e.precoOriginal,
-          promocao: !!e.promocao,
-          promocaoVencidaMantida: !!e.promocao && !promocaoAtiva(p),
-          subtotal: arredondar(e.precoUnitario * e.quantidade)
-        };
-      });
+    return Object.keys(carrinho).map(function (chave) {
+      var e = carrinho[chave];
+      var p = produtoPorId(e.produtoId);
+      if (!p) return null;
+      return {
+        chave: chave, produto: p, quantidade: e.quantidade,
+        precoBase: e.precoBase,
+        precoUnitario: e.precoUnitario, precoOriginal: e.precoOriginal,
+        promocao: !!e.promocao,
+        promocaoVencidaMantida: !!e.promocao && !promocaoAtiva(p),
+        removidosIds: e.removidosIds.slice(),
+        removidos: e.removidos.slice(),
+        extrasIds: e.extrasIds.slice(),
+        extras: e.extras.map(function (x) {
+          return { id: x.id, nome: x.nome, preco: x.preco };
+        }),
+        personalizado: !!(e.removidos.length || e.extras.length),
+        subtotal: arredondar(e.precoUnitario * e.quantidade)
+      };
+    }).filter(Boolean).sort(function (a, b) {
+      var ordem = ordenarPorOrdemENome(a.produto, b.produto);
+      return ordem !== 0 ? ordem : (a.chave < b.chave ? -1 : 1);
+    });
   }
   function subtotalCarrinho() {
     return arredondar(itensDoCarrinho().reduce(function (s, i) { return s + i.subtotal; }, 0));
@@ -1958,9 +2388,53 @@ window.CATALOGO_CONFIG = {
     return itensDoCarrinho().reduce(function (s, i) { return s + i.quantidade; }, 0);
   }
 
+  // Controle +/- de UMA linha do carrinho (checkout).
+  function controleQuantidadeLinha(item, aoMudar) {
+    var controle = el("div", "qtd-controle");
+    var menos = el("button", "", "−");
+    menos.type = "button";
+    menos.setAttribute("aria-label", "Diminuir quantidade de " + item.produto.nome);
+    menos.addEventListener("click", function () {
+      definirQtdLinha(item.chave, item.quantidade - 1);
+      aoMudar();
+    });
+    var valor = el("span", "qtd-valor", String(item.quantidade));
+    valor.setAttribute("aria-label",
+      "Quantidade de " + item.produto.nome + ": " + item.quantidade);
+    var mais = el("button", "", "+");
+    mais.type = "button";
+    mais.setAttribute("aria-label", "Aumentar quantidade de " + item.produto.nome);
+    mais.addEventListener("click", function () {
+      definirQtdLinha(item.chave, item.quantidade + 1);
+      aoMudar();
+    });
+    controle.appendChild(menos);
+    controle.appendChild(valor);
+    controle.appendChild(mais);
+    return controle;
+  }
+
   function controleQuantidade(produto, aoMudar) {
     var q = qtdNoCarrinho(produto.id);
     var wrap = el("div");
+    // Personalizável: adicionar sempre abre a personalização (cada
+    // combinação vira uma linha; o +/- por linha fica no carrinho).
+    if (produtoPersonalizavel(produto)) {
+      if (q > 0) {
+        wrap.appendChild(el("span", "qtd-no-carrinho",
+          q === 1 ? "1 no carrinho" : q + " no carrinho"));
+      }
+      var btnPers = el("button", "btn-adicionar",
+        q > 0 ? "Adicionar outro" : "Adicionar");
+      btnPers.type = "button";
+      btnPers.setAttribute("aria-label",
+        "Personalizar e adicionar " + produto.nome + " ao pedido");
+      btnPers.addEventListener("click", function () {
+        abrirPersonalizacao(produto, { aoConfirmar: aoMudar });
+      });
+      wrap.appendChild(btnPers);
+      return wrap;
+    }
     if (q === 0) {
       var btn = el("button", "btn-adicionar", "Adicionar");
       btn.type = "button";
@@ -2023,6 +2497,10 @@ window.CATALOGO_CONFIG = {
     }
     info.appendChild(el("h3", "produto-nome", produto.nome));
     if (produto.descricao) info.appendChild(el("p", "produto-descricao", produto.descricao));
+    if (produtoPersonalizavel(produto)) {
+      info.appendChild(el("p", "produto-personalizavel",
+        "Personalizável: tire ingredientes e adicione extras"));
+    }
     if (promo) {
       var contagem = el("p", "promocao-contagem",
         "⏰ Termina em " + restanteTexto(produto.promocaoFimMillis) +
@@ -2131,6 +2609,13 @@ window.CATALOGO_CONFIG = {
       renderizarProdutos();
       atualizarBarraCarrinho();
       if (!$("view-checkout").hidden) renderizarCheckout();
+      // Modal aberto adicionando: a base acompanha o fim da promoção
+      // (editando linha, o snapshot continua garantido).
+      if (personalizacaoAtual && !personalizacaoAtual.chaveEditar) {
+        personalizacaoAtual.precoBase = precoAtual(personalizacaoAtual.produto);
+        $("pers-preco-base").textContent = brl(personalizacaoAtual.precoBase);
+        atualizarPrecoPersonalizacao();
+      }
     }
   }
   setInterval(conferirPromocoes, 1000);
@@ -2153,6 +2638,121 @@ window.CATALOGO_CONFIG = {
     }
   }
 
+  /* ---------------- personalização (modal) ----------------
+     "Tirar ingrediente": marcar = NÃO quer ("Sem cebola").
+     "Adicionar extra": marcar = adiciona 1x, com o preço do lojista.
+     Promoção vale para a base; extras somam depois. Ao editar uma
+     linha do carrinho, o snapshot da base é preservado. */
+  function opcaoPersonalizacao(ing, rotulo, precoTexto, marcado) {
+    var label = el("label", "pers-opcao");
+    var input = document.createElement("input");
+    input.type = "checkbox";
+    input.value = ing.id;
+    input.checked = !!marcado;
+    input.addEventListener("change", atualizarPrecoPersonalizacao);
+    label.appendChild(input);
+    label.appendChild(el("span", "pers-opcao-nome", rotulo));
+    if (precoTexto) label.appendChild(el("span", "pers-opcao-preco", precoTexto));
+    return label;
+  }
+
+  function selecionadosPersonalizacao(containerId, lista) {
+    var marcados = {};
+    $(containerId).querySelectorAll("input[type=checkbox]:checked")
+      .forEach(function (input) { marcados[input.value] = true; });
+    return lista.filter(function (ing) { return marcados[ing.id]; });
+  }
+
+  function atualizarPrecoPersonalizacao() {
+    if (!personalizacaoAtual) return;
+    var atual = personalizacaoAtual;
+    var extras = selecionadosPersonalizacao("pers-extras-lista", atual.resolvida.extras);
+    var unitario = precoUnitarioPersonalizado(atual.precoBase, extras);
+    var total = arredondar(unitario * atual.quantidade);
+    $("pers-qtd").textContent = String(atual.quantidade);
+    var somaExtras = arredondar(unitario - atual.precoBase);
+    $("pers-resumo-preco").textContent =
+      brl(atual.precoBase) + " (item)" +
+      (somaExtras > 0 ? " + " + brl(somaExtras) + " (extras)" : "") +
+      " = " + brl(unitario) + " cada" +
+      (atual.quantidade > 1 ? "  •  " + atual.quantidade + "x = " + brl(total) : "");
+    $("pers-adicionar").textContent =
+      (atual.chaveEditar ? "Salvar" : "Adicionar") + "  •  " + brl(total);
+  }
+
+  // opcoes: {aoConfirmar, linha} — linha = item do carrinho p/ editar.
+  function abrirPersonalizacao(produto, opcoes) {
+    opcoes = opcoes || {};
+    var resolvida = personalizacaoDoProduto(produto);
+    if (!temPersonalizacao(resolvida)) return;
+    var linha = opcoes.linha || null;
+    personalizacaoAtual = {
+      produto: produto,
+      resolvida: resolvida,
+      quantidade: linha ? linha.quantidade : 1,
+      chaveEditar: linha ? linha.chave : "",
+      // Editando: base do snapshot da linha (promoção garantida).
+      // Adicionando: preço atual (promoção de agora, se houver).
+      precoBase: linha ? linha.precoBase : precoAtual(produto),
+      snapshot: linha ? {
+        precoBase: linha.precoBase,
+        precoOriginal: linha.precoOriginal,
+        promocao: linha.promocao
+      } : null,
+      aoConfirmar: opcoes.aoConfirmar || function () {}
+    };
+
+    $("pers-titulo").textContent = produto.nome;
+    $("pers-descricao").textContent = produto.descricao || "";
+    var promo = linha ? linha.promocao : promocaoAtiva(produto);
+    $("pers-preco-base").textContent = brl(personalizacaoAtual.precoBase) +
+      (promo ? " (promoção, de " + brl(produto.preco) + ")" : "");
+
+    var removerWrap = $("pers-remover-wrap");
+    var removerLista = $("pers-remover-lista");
+    removerLista.innerHTML = "";
+    removerWrap.hidden = resolvida.ingredientes.length === 0;
+    resolvida.ingredientes.forEach(function (ing) {
+      removerLista.appendChild(opcaoPersonalizacao(ing, "Sem " + ing.nome, "",
+        linha && linha.removidosIds.indexOf(ing.id) >= 0));
+    });
+
+    var extrasWrap = $("pers-extras-wrap");
+    var extrasLista = $("pers-extras-lista");
+    extrasLista.innerHTML = "";
+    extrasWrap.hidden = resolvida.extras.length === 0;
+    resolvida.extras.forEach(function (ing) {
+      extrasLista.appendChild(opcaoPersonalizacao(ing, "+ " + ing.nome,
+        "+ " + brl(ing.precoAdicional),
+        linha && linha.extrasIds.indexOf(ing.id) >= 0));
+    });
+
+    $("personalizacao-overlay").hidden = false;
+    atualizarPrecoPersonalizacao();
+    $("pers-fechar").focus();
+  }
+
+  function fecharPersonalizacao() {
+    $("personalizacao-overlay").hidden = true;
+    personalizacaoAtual = null;
+  }
+
+  function confirmarPersonalizacao() {
+    if (!personalizacaoAtual) return;
+    var atual = personalizacaoAtual;
+    adicionarAoCarrinho(atual.produto, {
+      quantidade: atual.quantidade,
+      removidos: selecionadosPersonalizacao("pers-remover-lista", atual.resolvida.ingredientes),
+      extras: selecionadosPersonalizacao("pers-extras-lista", atual.resolvida.extras),
+      chaveEditar: atual.chaveEditar,
+      snapshot: atual.snapshot
+    });
+    var aoConfirmar = atual.aoConfirmar;
+    fecharPersonalizacao();
+    aoConfirmar();
+    atualizarBarraCarrinho();
+  }
+
   /* ---------------- checkout ---------------- */
   function preencherBairros() {
     var select = $("f-bairro");
@@ -2170,7 +2770,10 @@ window.CATALOGO_CONFIG = {
     if (bairros.length === 0) {
       aviso.hidden = false;
       aviso.textContent = "Esta loja ainda não configurou os bairros de entrega. " +
-        "Você ainda pode pedir para retirada no local. Fale com a loja" +
+        (permiteRetirada(loja && loja.modosAtendimento)
+          ? "Você ainda pode pedir para retirada no local. "
+          : "") +
+        "Fale com a loja" +
         (loja && loja.telefone ? " pelo telefone " + loja.telefone : "") + ".";
     } else {
       aviso.hidden = true;
@@ -2184,9 +2787,28 @@ window.CATALOGO_CONFIG = {
     return b || null;
   }
 
+  // Modo único manda, mesmo se o radio estiver em outro valor:
+  // 'entrega' nunca retira, 'retirada' nunca entrega (sem bairro/taxa,
+  // com código de 4 dígitos). 'ambos'/ausente = escolha do cliente.
   function tipoEntregaSelecionado() {
+    var modo = normalizarModosAtendimento(loja && loja.modosAtendimento);
+    if (modo === "entrega") return "entrega";
+    if (modo === "retirada") return "retirada";
     var marcado = document.querySelector('input[name="tipo-entrega"]:checked');
     return marcado && marcado.value === "retirada" ? "retirada" : "entrega";
+  }
+
+  // Aplica o modo da loja ao seletor: modo único esconde o seletor
+  // (nada de escolha confusa) e fixa o radio correspondente.
+  function aplicarModosAtendimento() {
+    var modo = normalizarModosAtendimento(loja && loja.modosAtendimento);
+    $("card-tipo-entrega").hidden = modo !== "ambos";
+    if (modo !== "ambos") {
+      document.querySelectorAll('input[name="tipo-entrega"]').forEach(function (radio) {
+        radio.checked = radio.value === modo;
+      });
+    }
+    aplicarTipoEntrega();
   }
 
   // Código de retirada de 4 dígitos: aleatório, evitando os óbvios
@@ -2228,15 +2850,49 @@ window.CATALOGO_CONFIG = {
       var linha = el("div", "checkout-item");
       var info = el("div", "checkout-item-info");
       info.appendChild(el("div", "checkout-item-nome", item.produto.nome));
+      if (item.personalizado) {
+        info.appendChild(el("div", "checkout-item-detalhe",
+          textoPersonalizacao(item.removidos, item.extras)));
+      }
       info.appendChild(el("div", "checkout-item-preco",
         brl(item.precoUnitario) + " cada" +
+        (item.personalizado && item.extras.length
+          ? " (item " + brl(item.precoBase) + " + extras " +
+            brl(arredondar(item.precoUnitario - item.precoBase)) + ")"
+          : "") +
         (item.promocao ? " (promoção, de " + brl(item.precoOriginal) + ")" : "")));
       if (item.promocaoVencidaMantida) {
         info.appendChild(el("div", "checkout-item-promo-mantida",
           "A promoção terminou, mas o preço promocional ficou garantido neste carrinho."));
       }
+      var acoes = el("div", "checkout-item-acoes");
+      if (produtoPersonalizavel(item.produto)) {
+        var btnEditar = el("button", "btn-linha", "Editar");
+        btnEditar.type = "button";
+        btnEditar.setAttribute("aria-label", "Editar personalização de " + item.produto.nome);
+        btnEditar.addEventListener("click", function () {
+          abrirPersonalizacao(item.produto, {
+            linha: item,
+            aoConfirmar: function () {
+              renderizarCheckout();
+              renderizarProdutos();
+            }
+          });
+        });
+        acoes.appendChild(btnEditar);
+      }
+      var btnRemover = el("button", "btn-linha btn-linha-remover", "Remover");
+      btnRemover.type = "button";
+      btnRemover.setAttribute("aria-label", "Remover " + item.produto.nome + " do carrinho");
+      btnRemover.addEventListener("click", function () {
+        definirQtdLinha(item.chave, 0);
+        renderizarCheckout();
+        renderizarProdutos();
+      });
+      acoes.appendChild(btnRemover);
+      info.appendChild(acoes);
       linha.appendChild(info);
-      linha.appendChild(controleQuantidade(item.produto, function () {
+      linha.appendChild(controleQuantidadeLinha(item, function () {
         renderizarCheckout();
         renderizarProdutos();
       }));
@@ -2311,8 +2967,11 @@ window.CATALOGO_CONFIG = {
     var bairro = retirada ? null : bairroSelecionado();
     marcar("f-bairro", !retirada && !bairro);
     if (!retirada && bairros.length === 0) {
-      erros.push("A loja ainda não configurou os bairros de entrega. " +
-        "Você pode escolher Retirada no local para concluir o pedido.");
+      erros.push("A loja ainda não configurou os bairros de entrega." +
+        (permiteRetirada(loja && loja.modosAtendimento)
+          ? " Você pode escolher Retirada no local para concluir o pedido."
+          : " Fale com a loja" +
+            (loja && loja.telefone ? " pelo telefone " + loja.telefone : "") + "."));
     } else if (!retirada && !bairro) {
       erros.push("Selecione o bairro de entrega (a taxa aparece ao lado de cada bairro).");
     }
@@ -2346,6 +3005,23 @@ window.CATALOGO_CONFIG = {
     mostrarErroCheckout("");
 
     var itens = itensDoCarrinho();
+    var itensTexto = itens.map(function (i) {
+      return textoItemPedido({
+        quantidade: i.quantidade,
+        nome: i.produto.nome,
+        promocao: i.promocao,
+        removidos: i.removidos,
+        extras: i.extras,
+        subtotal: i.subtotal
+      });
+    }).join("\n");
+    // Tetos das regras do Firestore: até 50 linhas e 4000 caracteres
+    // no texto dos itens. Avisar aqui é melhor que o envio ser recusado.
+    if (itens.length > 50 || itensTexto.length > 4000) {
+      mostrarErroCheckout("Seu pedido tem itens diferentes demais para um " +
+        "pedido só. Remova alguns itens ou divida em dois pedidos.");
+      return null;
+    }
     return {
       estabelecimentoId: loja.id,
       clienteNome: nome,
@@ -2354,20 +3030,27 @@ window.CATALOGO_CONFIG = {
       complemento: retirada ? "" : texto($("f-complemento").value),
       referencia: retirada ? "" : texto($("f-referencia").value),
       bairro: retirada ? "" : bairro.nome,
-      itens: itens.map(function (i) {
-        return i.quantidade + "x " + i.produto.nome +
-          (i.promocao ? " (promoção)" : "") + " — " + brl(i.subtotal);
-      }).join("\n"),
+      itens: itensTexto,
       itensDetalhe: itens.map(function (i) {
-        return {
+        var detalhe = {
           produtoId: i.produto.id,
           nome: i.produto.nome,
+          // preco = unitário final (base c/ promoção + extras).
           preco: i.precoUnitario,
           precoOriginal: i.precoOriginal,
           promocao: i.promocao,
           quantidade: i.quantidade,
           subtotal: i.subtotal
         };
+        if (i.personalizado) {
+          detalhe.removidos = i.removidos.slice();
+          detalhe.extras = i.extras.map(function (x) {
+            return { nome: x.nome, preco: x.preco };
+          });
+          detalhe.precoBase = i.precoBase;
+          detalhe.precoUnitario = i.precoUnitario;
+        }
+        return detalhe;
       }),
       subtotal: subtotal,
       taxaEntrega: taxa,
@@ -2753,7 +3436,7 @@ window.CATALOGO_CONFIG = {
       if (loja && loja.aberto === false) return;
       mostrarErroCheckout("");
       renderizarCheckout();
-      aplicarTipoEntrega();
+      aplicarModosAtendimento();
       mostrarView("view-checkout");
     });
     $("btn-voltar").addEventListener("click", function () {
@@ -2803,6 +3486,27 @@ window.CATALOGO_CONFIG = {
         atualizarStatusMeusPedidos();
       }
     });
+    // Modal de personalização.
+    $("pers-fechar").addEventListener("click", fecharPersonalizacao);
+    $("pers-adicionar").addEventListener("click", confirmarPersonalizacao);
+    $("pers-menos").addEventListener("click", function () {
+      if (!personalizacaoAtual) return;
+      personalizacaoAtual.quantidade =
+        Math.max(1, personalizacaoAtual.quantidade - 1);
+      atualizarPrecoPersonalizacao();
+    });
+    $("pers-mais").addEventListener("click", function () {
+      if (!personalizacaoAtual) return;
+      personalizacaoAtual.quantidade =
+        Math.min(99, personalizacaoAtual.quantidade + 1);
+      atualizarPrecoPersonalizacao();
+    });
+    $("personalizacao-overlay").addEventListener("click", function (ev) {
+      if (ev.target === $("personalizacao-overlay")) fecharPersonalizacao();
+    });
+    document.addEventListener("keydown", function (ev) {
+      if (ev.key === "Escape" && personalizacaoAtual) fecharPersonalizacao();
+    });
     $("btn-novo-pedido").addEventListener("click", function () {
       pararAcompanhamento();
       pedidoAtual = null;
@@ -2818,6 +3522,7 @@ window.CATALOGO_CONFIG = {
   function abrirCatalogo() {
     aplicarCabecalho();
     preencherBairros();
+    aplicarModosAtendimento(); // seletor conforme o modo da loja
     renderizarProdutos();
     if (viewAtual === "view-meu-pedido") {
       viewRetornoMeuPedido = "view-catalogo";
@@ -2891,6 +3596,11 @@ window.CATALOGO_CONFIG = {
           temaCatalogo: texto(catalogo.temaCatalogo),
           estiloCatalogo: texto(catalogo.estiloCatalogo),
           corCatalogo: texto(catalogo.corCatalogo),
+          // Perfil da loja: ausente em loja antiga (tipo '' e modo
+          // 'ambos' — comportamento de sempre).
+          tipoLoja: normalizarTipoLoja(catalogo.tipoLoja),
+          segmento: texto(catalogo.segmento).slice(0, 60),
+          modosAtendimento: normalizarModosAtendimento(catalogo.modosAtendimento),
           planoStatus: texto(catalogo.planoStatus),
           planoVencimentoMillis: num(catalogo.planoVencimentoMillis, 0),
           trialFimMillis: num(catalogo.trialFimMillis, 0)
@@ -2902,10 +3612,17 @@ window.CATALOGO_CONFIG = {
         }
         return Promise.all([
           consultarPorEstabelecimento("produtos", estabelecimentoId, 500),
-          consultarPorEstabelecimento("bairros", estabelecimentoId, 200)
+          consultarPorEstabelecimento("bairros", estabelecimentoId, 200),
+          // Ingredientes com fallback: se as regras v2.3 ainda não
+          // foram publicadas, a leitura é negada (403) — o catálogo
+          // abre normal, só sem personalização, em vez de quebrar.
+          consultarPorEstabelecimento("ingredientes", estabelecimentoId, 500)
+            .catch(function () { return []; })
         ]).then(function (resultados) {
           produtos = normalizarProdutos(resultados[0]);
           bairros = normalizarBairros(resultados[1]);
+          ingredientes = normalizarIngredientes(resultados[2]);
+          reconstruirMapaIngredientes();
           abrirCatalogo();
         });
       });
@@ -2922,6 +3639,7 @@ window.CATALOGO_CONFIG = {
   // dados da loja/cliente; hoje a tela é montada com textContent (seguro).
   window.__catalogoEsc = esc;
   window.__meuPedidoLogic = MeuPedidoLogic;
+  window.__personalizacaoLogic = PersonalizacaoLogic;
 
   if (document.readyState === "loading") {
     document.addEventListener("DOMContentLoaded", iniciar);

@@ -198,7 +198,13 @@ window.CATALOGO_CONFIG = {
 /* Painel web do estabelecimento — HTML/CSS/JS puro, Firebase REST (sem SDK).
    Mesmo login, mesmas coleções e mesmas regras do app Android:
    estabelecimentos/ (privado), catalogos/ (espelho público), produtos,
-   bairros, comandas, motoboys, mensagens, planos, config/sistema, admins.
+   ingredientes, bairros, comandas, motoboys, mensagens, planos,
+   config/sistema, admins.
+   Perfil da loja (v1.31): questionário guiado ao criar conta (ou loja
+   antiga sem tipoLoja, uma vez, pulável) — tipoLoja/segmento/
+   modosAtendimento no privado e no espelho; questionarioPerfilVisto
+   só no privado. Alimentação cadastra ingredientes com preço de
+   adicional e marca em cada alimento os que vão / extras.
    Renovação com Pix chama o servidor de pagamentos (Cloudflare Worker)
    cadastrado em config/sistema. Nenhum segredo neste arquivo: só a chave
    pública web do Firebase (identifica o projeto; quem protege são as
@@ -229,6 +235,11 @@ window.CATALOGO_CONFIG = {
   var session = null;      // {uid,email,idToken,refreshToken,expiresAt,nome,codigoPareamento}
   var perfil = null;       // documento estabelecimentos/{uid}
   var comandas = [], produtos = [], bairros = [], motoboys = [], mensagens = [];
+  var ingredientes = [];
+  // Questionário de perfil: uma vez por conta nesta sessão (pular/
+  // concluir grava questionarioPerfilVisto e não insiste).
+  var questionarioDecididoSessao = false, questionarioAberto = false;
+  var questionarioUid = "";
   var planosVenda = [], sistemaConfig = {}, isAdmin = false, adminLojas = null;
   var view = "pedidos", filtroPedidos = "aceitos", detalheId = null, chatMotoboyId = null;
   var buscaPedidos = "";
@@ -425,6 +436,10 @@ window.CATALOGO_CONFIG = {
         slug: slug, aberto: true, pixChave: "demonstracao@exemplo.com",
         catalogoAtivo: true, fotoPerfil: "", temaCatalogo: "",
         estiloCatalogo: "", corCatalogo: "", codigoPareamento: "COD-" + id,
+        // Perfil da loja: nasce sem tipo (questionário na demonstração);
+        // o "visto" é privado e o espelho abaixo apaga o campo.
+        tipoLoja: "", segmento: "", modosAtendimento: "ambos",
+        questionarioPerfilVisto: false,
         ownerUid: id, createdAtMillis: now - 10 * DIA, updatedAtMillis: now
       }, plano || {});
     }
@@ -434,10 +449,12 @@ window.CATALOGO_CONFIG = {
       delete e.planoPreco; delete e.planoDesconto;
       delete e.planoInicioMillis; delete e.createdAtMillis;
       delete e.emailCadastro; // privado: nunca no catálogo público
+      delete e.questionarioPerfilVisto; // idem (só no privado)
       return e;
     }
     var db = { users: {}, estabelecimentos: {}, catalogos: {}, slugs: {},
-      codigos: {}, motoboys: {}, produtos: {}, bairros: {}, comandas: {},
+      codigos: {}, motoboys: {}, produtos: {}, ingredientes: {},
+      bairros: {}, comandas: {},
       mensagens: {}, planos: {}, config: {}, admins: {}, pagamentos: {} };
     var minha = loja("demo-loja", "Loja Demonstração", "loja-demonstracao", {
       emailCadastro: "demonstracao@exemplo.com",
@@ -446,10 +463,14 @@ window.CATALOGO_CONFIG = {
       planoVencimentoMillis: now + 25 * DIA, trialFimMillis: now + 25 * DIA });
     var ficticias = [
       loja("demo-loja-teste", "Lanchonete Exemplo (teste)", "lanchonete-exemplo", {
+        tipoLoja: "alimentacao", segmento: "Lanche",
+        questionarioPerfilVisto: true,
         planoStatus: "trial", planoNome: "Teste grátis", planoPreco: 0, planoDesconto: 0,
         planoInicioMillis: now - 2 * DIA,
         planoVencimentoMillis: now + 28 * DIA, trialFimMillis: now + 28 * DIA }),
       loja("demo-loja-ativa", "Pizzaria Exemplo (ativa)", "pizzaria-exemplo", {
+        tipoLoja: "alimentacao", segmento: "Pizza",
+        questionarioPerfilVisto: true,
         planoStatus: "ativo", planoNome: "Mensal", planoPreco: 50, planoDesconto: 10,
         planoInicioMillis: now - 10 * DIA,
         planoVencimentoMillis: now + 20 * DIA, trialFimMillis: 0 }),
@@ -487,6 +508,9 @@ window.CATALOGO_CONFIG = {
       createdAtMillis: now, updatedAtMillis: now };
     // Filhos de uma loja fictícia, para testar a exclusão completa.
     var alvo = "demo-loja-teste";
+    db.ingredientes["demo-ing-alvo"] = { estabelecimentoId: alvo, nome: "Queijo fictício",
+      precoAdicional: 3, disponivel: true, ordem: 1,
+      createdAtMillis: now, updatedAtMillis: now };
     db.produtos["demo-prod-alvo"] = { estabelecimentoId: alvo, nome: "Produto da loja fictícia",
       preco: 10, disponivel: true, ordem: 1, createdAtMillis: now, updatedAtMillis: now };
     db.bairros["demo-bairro-alvo"] = { estabelecimentoId: alvo, nome: "Centro",
@@ -524,7 +548,19 @@ window.CATALOGO_CONFIG = {
         preco: p[2], categoria: p[3], fotoUrl: "", disponivel: true, ordem: i + 1,
         promocaoAtiva: p[0] === "demo-prod-2", precoPromocional: 17.9,
         promocaoFimMillis: p[0] === "demo-prod-2" ? now + 2 * 3600000 : 0,
+        // Lanche: queijo/alface/cebola vão; bacon/queijo são extra.
+        ingredientesIds: p[0] === "demo-prod-2"
+          ? ["demo-ing-queijo", "demo-ing-alface", "demo-ing-cebola"] : [],
+        extrasIds: p[0] === "demo-prod-2"
+          ? ["demo-ing-bacon", "demo-ing-queijo"] : [],
         createdAtMillis: now, updatedAtMillis: now };
+    });
+    [["demo-ing-queijo", "Queijo", 3], ["demo-ing-bacon", "Bacon", 5],
+     ["demo-ing-alface", "Alface", 0], ["demo-ing-cebola", "Cebola", 0]
+    ].forEach(function (ing, i) {
+      db.ingredientes[ing[0]] = { estabelecimentoId: "demo-loja",
+        nome: ing[1], precoAdicional: ing[2], disponivel: true,
+        ordem: i + 1, createdAtMillis: now, updatedAtMillis: now };
     });
     // Muitos bairros de propósito: testa a busca na janela da comanda manual.
     ["Centro", "Jardim das Flores", "Vila Nova", "Parque Industrial", "Alto da Serra",
@@ -553,14 +589,20 @@ window.CATALOGO_CONFIG = {
     comanda("demo-pedido-novo", {
       clienteNome: "Cliente do Catálogo (demonstração)", status: "aceito",
       acceptedAtMillis: now - 1800000,
+      // Personalizado: tirou a cebola, adicionou bacon (+R$ 5,00).
+      // preco/precoUnitario = final (17,90 da promoção + 5,00).
+      itens: "2x Lanche exemplo — R$ 45,80\n   Sem: Cebola\n" +
+        "   Extra: Bacon (+R$ 5,00)\n1x Refrigerante exemplo 2L — R$ 10,00",
       itensDetalhe: [
         { produtoId: "demo-prod-2", nome: "Lanche exemplo", quantidade: 2,
-          precoUnitario: 17.9, subtotal: 35.8, promocao: true, precoOriginal: 21 },
+          preco: 22.9, precoUnitario: 22.9, precoBase: 17.9, subtotal: 45.8,
+          promocao: true, precoOriginal: 21,
+          removidos: ["Cebola"], extras: [{ nome: "Bacon", preco: 5 }] },
         { produtoId: "demo-prod-3", nome: "Refrigerante exemplo 2L", quantidade: 1,
-          precoUnitario: 10, subtotal: 10 }],
-      subtotal: 45.8, valorPedido: 45.8, total: 49.8,
+          preco: 10, precoUnitario: 10, subtotal: 10 }],
+      subtotal: 55.8, valorPedido: 55.8, total: 59.8,
       formaPagamento: "Dinheiro", trocoPara: 100,
-      observacoes: "Sem cebola (demonstração).", localizador: "1234" });
+      observacoes: "Pedido de demonstração.", localizador: "1234" });
     comanda("demo-pedido-pronto", {
       clienteNome: "Cliente Pronto (demonstração)", status: "pronto",
       itens: "1x Pizza exemplo grande — R$ 49,90",
@@ -875,6 +917,98 @@ window.CATALOGO_CONFIG = {
     return true;
   }
 
+  /* ---------------- perfil da loja (v1.31) ----------------
+     Mesmo modelo do app (PerfilLojaLogic): tipoLoja ""|"alimentacao"|
+     "produtos", segmento texto, modosAtendimento "ambos"|"entrega"|
+     "retirada" (ausente = "ambos"); questionarioPerfilVisto só no
+     documento privado, nunca no espelho público. */
+  function tipoLojaDe(p) {
+    var t = texto((p || perfil || {}).tipoLoja);
+    return t === "alimentacao" || t === "produtos" ? t : "";
+  }
+  function segmentoDe(p) { return texto((p || perfil || {}).segmento); }
+  function modosDe(p) {
+    var m = texto((p || perfil || {}).modosAtendimento);
+    return m === "entrega" || m === "retirada" ? m : "ambos";
+  }
+  function ehAlimentacao(p) { return tipoLojaDe(p) === "alimentacao"; }
+  function deveMostrarQuestionario(p) {
+    p = p || perfil || {};
+    return !tipoLojaDe(p) && !p.questionarioPerfilVisto;
+  }
+  function tipoLojaLabel(p) {
+    var t = tipoLojaDe(p);
+    return t === "alimentacao" ? "Alimentação"
+      : t === "produtos" ? "Produtos físicos" : "Não informado";
+  }
+  function modosLabel(p) {
+    var m = modosDe(p);
+    return m === "entrega" ? "Só entrega"
+      : m === "retirada" ? "Só retirada no local" : "Entrega e retirada";
+  }
+  function segmentosParaTipo(tipo) {
+    if (tipo === "alimentacao") {
+      return ["Lanche", "Pizza", "Marmita/Refeição", "Açaí/Sobremesa",
+        "Bebidas", "Outro"];
+    }
+    if (tipo === "produtos") {
+      return ["Roupas", "Cosméticos", "Variedades", "Outro"];
+    }
+    return [];
+  }
+  // Categorias sugeridas (chips) no formulário de produto, conforme o
+  // segmento. Segmento livre cai nas sugestões gerais do tipo.
+  function categoriasSugeridas(tipo, segmento) {
+    var s = texto(segmento).toLowerCase();
+    if (tipo === "alimentacao") {
+      if (s === "lanche") return ["Lanches", "Combos", "Porções", "Bebidas", "Sobremesas"];
+      if (s === "pizza") return ["Pizzas", "Esfihas", "Bebidas", "Sobremesas"];
+      if (s === "marmita/refeição" || s === "marmita") return ["Marmitas", "Refeições", "Bebidas", "Sobremesas"];
+      if (s === "açaí/sobremesa" || s === "açaí") return ["Açaí", "Sobremesas", "Bebidas"];
+      if (s === "bebidas") return ["Bebidas", "Sucos", "Refrigerantes"];
+      return ["Alimentação", "Bebidas", "Sobremesas"];
+    }
+    if (tipo === "produtos") {
+      if (s === "roupas") return ["Roupas", "Calçados", "Acessórios"];
+      if (s === "cosméticos") return ["Cosméticos", "Cuidados", "Perfumaria"];
+      if (s === "variedades") return ["Variedades", "Utilidades", "Presentes"];
+      return ["Produtos", "Variedades"];
+    }
+    return [];
+  }
+  // IDs limpos (ingredientesIds/extrasIds): textos sem vazio/repetido.
+  function idsLimpos(arr) {
+    var vistos = {}, out = [];
+    (Array.isArray(arr) ? arr : []).forEach(function (id) {
+      var limpo = texto(id);
+      if (limpo && !vistos[limpo]) { vistos[limpo] = true; out.push(limpo); }
+    });
+    return out;
+  }
+  function precoAdicionalValido(v) {
+    var n = Math.round(num(v) * 100) / 100;
+    return n > 0 ? n : 0;
+  }
+  /* Personalização do item (v1.31): linhas "Sem: ..." / "Extra: ..."
+     do itensDetalhe, pulando nomes que já aparecem no texto legível
+     que o catálogo mandou em "itens" (não duplicar). */
+  function personalizacaoLinhas(item, jaNoTexto) {
+    var linhas = [], textoBase = texto(jaNoTexto).toLowerCase();
+    var removidos = (item && Array.isArray(item.removidos)
+      ? item.removidos : []).map(texto).filter(function (nome) {
+        return nome && textoBase.indexOf(nome.toLowerCase()) < 0;
+      });
+    if (removidos.length) linhas.push("Sem: " + removidos.join(", "));
+    (item && Array.isArray(item.extras) ? item.extras : []).forEach(function (extra) {
+      var nome = texto(extra && extra.nome);
+      if (!nome || textoBase.indexOf(nome.toLowerCase()) >= 0) return;
+      var preco = precoAdicionalValido(extra.preco);
+      linhas.push("Extra: " + nome + (preco > 0
+        ? " (+" + brl(preco) + ")" : " (grátis)"));
+    });
+    return linhas;
+  }
+
   /* ---------------- abrir/fechar loja e catálogo (botão único) ---------------- */
   // Um botão só alterna "aberto" e "catalogoAtivo" juntos (v1.15), igual
   // ao app. Estado mostrado: aberta só se os dois estiverem ligados; se
@@ -955,6 +1089,8 @@ window.CATALOGO_CONFIG = {
           pixChave: texto(p.pixChave), catalogoAtivo: abrir,
           fotoPerfil: texto(p.fotoPerfil), temaCatalogo: texto(p.temaCatalogo),
           estiloCatalogo: texto(p.estiloCatalogo), corCatalogo: texto(p.corCatalogo),
+          tipoLoja: tipoLojaDe(p), segmento: segmentoDe(p),
+          modosAtendimento: modosDe(p),
           ownerUid: session.uid, updatedAtMillis: Date.now()
         };
         if (texto(p.planoStatus)) espelho.planoStatus = texto(p.planoStatus);
@@ -1139,6 +1275,10 @@ window.CATALOGO_CONFIG = {
         emailCadastro: texto(s.email),
         aberto: true, pixChave: "", catalogoAtivo: false, fotoPerfil: "",
         temaCatalogo: "", estiloCatalogo: "", corCatalogo: "",
+        // Perfil da loja (v1.31): nasce sem tipo; o questionário
+        // guiado abre logo após o cadastro (pulável).
+        tipoLoja: "", segmento: "", modosAtendimento: "ambos",
+        questionarioPerfilVisto: false,
         codigoPareamento: codigo, ownerUid: s.uid, createdAtMillis: now,
         planoStatus: "trial", planoNome: "Teste grátis", planoPreco: 0, planoDesconto: 0,
         planoInicioMillis: now, planoVencimentoMillis: trialFim, trialFimMillis: trialFim
@@ -1154,6 +1294,11 @@ window.CATALOGO_CONFIG = {
       return createDoc("estabelecimentos", s.uid, perfilNovo).catch(function (e) {
         if (!semPermissao(e)) throw e;
         delete perfilNovo.emailCadastro;
+        // Regras antigas também recusam os campos do perfil: o
+        // questionário grava depois, com as regras novas.
+        delete perfilNovo.tipoLoja; delete perfilNovo.segmento;
+        delete perfilNovo.modosAtendimento;
+        delete perfilNovo.questionarioPerfilVisto;
         return createDoc("estabelecimentos", s.uid, perfilNovo).catch(function (e2) {
           if (!semPermissao(e2)) throw e2;
           trialFim = now + 7 * DIA;
@@ -1168,6 +1313,7 @@ window.CATALOGO_CONFIG = {
         delete espelho.planoInicioMillis;
         delete espelho.createdAtMillis;
         delete espelho.emailCadastro; // privado: nunca no público
+        delete espelho.questionarioPerfilVisto; // idem (só no privado)
         espelho.updatedAtMillis = now;
         return updateDoc("catalogos", s.uid, espelho).catch(function () {});
       }).then(function () {
@@ -1192,7 +1338,10 @@ window.CATALOGO_CONFIG = {
       window.location.href = window.location.pathname;
       return;
     }
-    session = null; perfil = null; salvarSessao();
+    session = null; perfil = null; ingredientes = [];
+    questionarioDecididoSessao = false; questionarioAberto = false;
+    questionarioUid = "";
+    salvarSessao();
     renderAuth("entrar");
   }
 
@@ -1216,7 +1365,11 @@ window.CATALOGO_CONFIG = {
       getDoc("config", "sistema").catch(function () { return null; }),
       listCollection("planos", 100).catch(function () { return []; }),
       getDoc("admins", session.uid).catch(function () { return null; }),
-      queryEquals("mensagens", "estabelecimentoId", session.uid, 300).catch(function () { return mensagens; })
+      queryEquals("mensagens", "estabelecimentoId", session.uid, 300).catch(function () { return mensagens; }),
+      // Ingredientes (v1.31): se as regras novas ainda não foram
+      // publicadas, mantém a lista atual e o resto funciona.
+      queryEquals("ingredientes", "estabelecimentoId", session.uid, 300)
+        .catch(function () { return ingredientes; })
     ]).then(function (r) {
       comandas = r[0].sort(function (a, b) { return num(b.createdAtMillis) - num(a.createdAtMillis); });
       produtos = r[1].sort(ordenar); bairros = r[2].sort(ordenar);
@@ -1225,6 +1378,7 @@ window.CATALOGO_CONFIG = {
       planosVenda = r[6].sort(ordenar);
       isAdmin = !!r[7];
       mensagens = r[8].sort(function (a, b) { return num(a.createdAtMillis) - num(b.createdAtMillis); });
+      ingredientes = r[9].sort(ordenar);
       if (perfil && !perfil.codigoPareamento) perfil.codigoPareamento = session.codigoPareamento;
       backfillEmailCadastro(false); // loja antiga: registra o e-mail p/ o Admin
       // Aceite automático: alerta para pedido do catálogo recém-chegado
@@ -1264,9 +1418,14 @@ window.CATALOGO_CONFIG = {
     }).length;
     var chat = naoLidas(null);
     var abas = [
-      ["pedidos", "Pedidos", novos], ["produtos", "Produtos", 0],
-      ["bairros", "Bairros", 0], ["motoboys", "Motoboys", chat], ["conta", "Conta", 0]
+      ["pedidos", "Pedidos", novos], ["produtos", "Produtos", 0]
     ];
+    // Ingredientes: aba só para alimentação (produtos não veem; tipo
+    // ainda não informado recebe o convite na Conta, sem aba).
+    if (ehAlimentacao()) abas.push(["ingredientes", "Ingredientes", 0]);
+    else if (view === "ingredientes") view = "produtos";
+    abas.push(["bairros", "Bairros", 0], ["motoboys", "Motoboys", chat],
+      ["conta", "Conta", 0]);
     if (isAdmin) abas.push(["admin", "Admin", 0]);
     var foto = fotoSegura(perfil && perfil.fotoPerfil);
     $("app").innerHTML =
@@ -1295,9 +1454,11 @@ window.CATALOGO_CONFIG = {
     });
     $("btn-atualizar").onclick = function () { atualizar(true).then(render); };
     $("btn-sair").onclick = sair;
-    ({ pedidos: renderPedidos, produtos: renderProdutos, bairros: renderBairros,
+    ({ pedidos: renderPedidos, produtos: renderProdutos,
+       ingredientes: renderIngredientes, bairros: renderBairros,
        motoboys: renderMotoboys, conta: renderConta, admin: renderAdmin }[view] ||
       renderPedidos)();
+    talvezAbrirQuestionario();
   }
   function titulo(txt, sub) {
     return "<h2>" + esc(txt) + '</h2><p class="sub">' + esc(sub || "") + "</p>";
@@ -1346,11 +1507,28 @@ window.CATALOGO_CONFIG = {
     return "4821";
   }
   function itensTexto(c) {
-    if (texto(c.itens)) return c.itens;
-    return (c.itensDetalhe || []).map(function (i) {
-      return num(i.quantidade, 1) + "x " + texto(i.nome) +
+    var detalhe = Array.isArray(c.itensDetalhe) ? c.itensDetalhe : [];
+    if (texto(c.itens)) {
+      // Texto legível do catálogo já traz a personalização; só
+      // acrescenta o que faltar (detalhe, impressão e WhatsApp usam
+      // este texto, sem duplicar Sem/Extra).
+      var linhas = [texto(c.itens)];
+      detalhe.forEach(function (i) {
+        personalizacaoLinhas(i, c.itens).forEach(function (linha) {
+          linhas.push("   " + linha);
+        });
+      });
+      return linhas.join("\n");
+    }
+    return detalhe.map(function (i) {
+      var base = num(i.quantidade, 1) + "x " + texto(i.nome) +
         (i.promocao ? " (promoção, de " + brl(num(i.precoOriginal)) + ")" : "") +
-        " — " + brl(num(i.subtotal));
+        " — " + brl(num(i.subtotal) ||
+          num(i.quantidade, 1) * (num(i.preco) || num(i.precoUnitario)));
+      var pers = personalizacaoLinhas(i, "");
+      return pers.length
+        ? base + "\n" + pers.map(function (l) { return "   " + l; }).join("\n")
+        : base;
     }).join("\n");
   }
 
@@ -1952,16 +2130,25 @@ window.CATALOGO_CONFIG = {
     if (detalhe.length) {
       detalhe.forEach(function (i) {
         var qtd = num(i.quantidade, 1) || 1;
-        var subtotalItem = num(i.subtotal) || qtd * num(i.precoUnitario);
+        // preco/precoUnitario = final (base + extras), modelo v1.31.
+        var precoUnitario = num(i.preco) || num(i.precoUnitario);
+        var subtotalItem = num(i.subtotal) || qtd * precoUnitario;
         linha(qtd + "x " + texto(i.nome), brl(subtotalItem));
-        if (qtd > 1 && num(i.precoUnitario)) {
+        if (qtd > 1 && precoUnitario) {
           linhas.push('<div class="imp-sub">' + qtd + " x " +
-            esc(brl(num(i.precoUnitario))) + "</div>");
+            esc(brl(precoUnitario)) + "</div>");
         }
         if (i.promocao) {
           linhas.push('<div class="imp-sub">promoção, de ' +
             esc(brl(num(i.precoOriginal))) + "</div>");
         }
+        // Personalização logo abaixo do item (cozinha não erra); o
+        // detalhe monta do itensDetalhe, sem duplicar o texto "itens".
+        personalizacaoLinhas(i, "").forEach(function (linhaPers) {
+          linhas.push('<div class="imp-sub"><strong>' +
+            esc(linhaPers.replace(/^Sem:/, "SEM:")
+              .replace(/^Extra:/, "EXTRA:")) + "</strong></div>");
+        });
       });
     } else if (texto(c.itens)) {
       linhas.push('<div class="imp-itens-texto">' + esc(c.itens) + "</div>");
@@ -2311,6 +2498,443 @@ window.CATALOGO_CONFIG = {
     if (venceu && view === "produtos" && !formAberto) renderProdutos();
   }, 1000);
 
+  /* ---------------- ingredientes (v1.31, só alimentação) ----------------
+     O lojista cadastra nome + preço do adicional; em cada alimento
+     marca os que vão (cliente pode tirar) e os extras pagos.
+     Excluir avisa que sai dos produtos na exibição do catálogo. */
+  function renderIngredientes() {
+    if (!ehAlimentacao()) { view = "produtos"; return render(); }
+    $ ("main").innerHTML = titulo("Ingredientes",
+        "Cadastre com o preço do adicional. Em cada alimento, marque os " +
+        "que vão (cliente pode tirar) e os que ele pode adicionar como extra.") +
+      '<button class="btn btn-primario" id="novo-ingrediente" style="margin-bottom:1rem">+ Novo ingrediente</button>' +
+      (ingredientes.length ? '<div class="grid">' + ingredientes.map(function (ing) {
+        return '<article class="card"><div class="top-row"><strong>' +
+          esc(ing.nome) + '</strong><span class="price">' +
+          (precoAdicionalValido(ing.precoAdicional) > 0
+            ? "+" + brl(precoAdicionalValido(ing.precoAdicional))
+            : "extra grátis") + "</span></div>" +
+          '<p class="status" style="color:' +
+          (ing.disponivel === false ? "var(--red)" : "var(--green)") + '">' +
+          (ing.disponivel === false ? "○ Indisponível (oculto no catálogo)"
+            : "● Disponível") + "</p>" +
+          '<div class="row"><button class="btn" data-toggle-ingrediente="' +
+          esc(ing.id) + '">' +
+          (ing.disponivel === false ? "Tornar disponível" : "Tornar indisponível") +
+          '</button><button class="btn" data-editar-ingrediente="' +
+          esc(ing.id) + '">Editar</button></div></article>';
+      }).join("") + "</div>"
+      : '<div class="card"><p class="muted">Nenhum ingrediente cadastrado ainda. ' +
+        "Cadastre (ex.: queijo, bacon, cebola) e informe quanto custa " +
+        "adicionar como extra.</p></div>");
+    $("novo-ingrediente").onclick = function () { renderIngredienteForm(null); };
+    document.querySelectorAll("[data-editar-ingrediente]").forEach(function (b) {
+      b.onclick = function () {
+        renderIngredienteForm(ingredientes.find(function (x) {
+          return x.id === b.getAttribute("data-editar-ingrediente");
+        }));
+      };
+    });
+    document.querySelectorAll("[data-toggle-ingrediente]").forEach(function (b) {
+      b.onclick = function () {
+        var ing = ingredientes.find(function (x) {
+          return x.id === b.getAttribute("data-toggle-ingrediente");
+        });
+        updateDoc("ingredientes", ing.id, {
+          disponivel: ing.disponivel === false, updatedAtMillis: Date.now()
+        }).then(function () { return atualizar(false); })
+          .catch(function (e) { alert(erroAmigavel(e)); });
+      };
+    });
+  }
+  function renderIngredienteForm(ing) {
+    formAberto = true;
+    $ ("main").innerHTML = titulo(ing ? "Editar ingrediente" : "Novo ingrediente",
+        "O preço do adicional é quanto o cliente paga para adicionar " +
+        "este ingrediente como extra.") +
+      '<form id="form-ingrediente" class="card">' +
+      campo("Nome do ingrediente *",
+        '<input id="i-nome" required value="' + esc(ing && ing.nome || "") + '">') +
+      campo("Preço do adicional (R$)",
+        '<input id="i-preco" inputmode="decimal" placeholder="3,00" value="' +
+        esc(moneyInput(ing && ing.precoAdicional)) + '">' +
+        '<p class="muted small">Deixe vazio ou 0 para extra grátis.</p>') +
+      '<label class="check"><input type="checkbox" id="i-disponivel"' +
+      (!ing || ing.disponivel !== false ? " checked" : "") +
+      "> Disponível</label>" +
+      '<div class="row"><button class="btn" type="button" id="i-voltar">Voltar</button>' +
+      (ing ? '<button class="btn btn-vermelho" type="button" id="i-excluir">Excluir ingrediente</button>' : "") +
+      '<button class="btn btn-primario" type="submit">Salvar ingrediente</button></div></form>';
+    $("i-voltar").onclick = function () { formAberto = false; render(); };
+    if (ing) $("i-excluir").onclick = function () {
+      if (!confirm('Excluir "' + ing.nome + '"?\n\nEle sai dos produtos na ' +
+          "exibição do catálogo (o cliente não vê mais para tirar nem " +
+          "como extra). Pedidos já feitos não mudam.")) return;
+      deleteDoc("ingredientes", ing.id).then(function () {
+        toast("Ingrediente excluído."); formAberto = false;
+        return atualizar(false);
+      }).catch(function (e) { alert(erroAmigavel(e)); });
+    };
+    $("form-ingrediente").onsubmit = function (ev) {
+      ev.preventDefault();
+      var nome = texto($("i-nome").value);
+      if (!nome) return alert("Preencha o nome do ingrediente.");
+      var now = Date.now();
+      var fields = {
+        estabelecimentoId: session.uid, nome: nome,
+        precoAdicional: precoAdicionalValido(parseMoney($("i-preco").value)),
+        disponivel: $("i-disponivel").checked,
+        ordem: ing ? num(ing.ordem)
+          : ingredientes.reduce(function (m, x) {
+              return Math.max(m, num(x.ordem));
+            }, 0) + 1,
+        createdAtMillis: ing ? num(ing.createdAtMillis, now) : now,
+        updatedAtMillis: now
+      };
+      (ing ? updateDoc("ingredientes", ing.id, fields)
+        : createDoc("ingredientes", null, fields))
+        .then(function () {
+          toast("Ingrediente salvo."); formAberto = false;
+          return atualizar(false);
+        }).catch(function (e) { alert(erroAmigavel(e)); });
+    };
+  }
+  // Bloco de ingredientes dentro do formulário de produto (só
+  // alimentação): checkboxes dos que vão e dos extras, com preço.
+  function ingredientesProdutoHtml(p) {
+    if (!ehAlimentacao()) return "";
+    if (!ingredientes.length) {
+      return '<div class="card"><h3>Ingredientes</h3>' +
+        '<p class="muted">Nenhum ingrediente cadastrado ainda. Cadastre ' +
+        "os ingredientes para o cliente poder tirar ou adicionar extra " +
+        "neste alimento. (Salve o produto antes, se já digitou algo.)</p>" +
+        '<button class="btn btn-primario" type="button" ' +
+        'id="p-cadastrar-ingredientes">Cadastrar ingredientes</button></div>';
+    }
+    var vao = idsLimpos(p && p.ingredientesIds);
+    var extras = idsLimpos(p && p.extrasIds);
+    function lista(attr, marcados, comPreco) {
+      return ingredientes.map(function (ing) {
+        var rotulo = texto(ing.nome) +
+          (comPreco ? (precoAdicionalValido(ing.precoAdicional) > 0
+            ? " (+" + brl(precoAdicionalValido(ing.precoAdicional)) + ")"
+            : " (grátis)") : "") +
+          (ing.disponivel === false ? " (indisponível)" : "");
+        return '<label class="check"><input type="checkbox" ' + attr +
+          ' value="' + esc(ing.id) + '"' +
+          (marcados.indexOf(ing.id) >= 0 ? " checked" : "") + "> " +
+          esc(rotulo) + "</label>";
+      }).join("");
+    }
+    return '<div class="card"><h3>Ingredientes</h3>' +
+      '<p class="muted small">Marque os ingredientes que vão neste ' +
+      "alimento (o cliente pode tirar) e os que ele pode adicionar " +
+      "como extra pago.</p>" +
+      "<p><strong>Vão neste alimento</strong></p>" +
+      lista("data-ing-vai", vao, false) +
+      "<p><strong>Pode adicionar como extra</strong></p>" +
+      lista("data-ing-extra", extras, true) + "</div>";
+  }
+  function idsMarcados(attr) {
+    var out = [];
+    document.querySelectorAll("input[" + attr + "]:checked")
+      .forEach(function (chk) { out.push(chk.value); });
+    return idsLimpos(out);
+  }
+
+  /* ---------------- questionário de perfil da loja (v1.31) ----------------
+     Guiado em 4 passos: (a) o que vende, (b) segmento, (c) entrega/
+     retirada/os dois, (d) aparência rápida (foto/logo, cor e estilo
+     existentes; pode pular a etapa). Abre sozinho após criar conta e,
+     uma vez, para loja antiga sem tipoLoja — sempre pulável (grava
+     questionarioPerfilVisto ao pular/concluir, só no privado).
+     Refazer/alterar fica na Conta. Na demonstração funciona local. */
+  function talvezAbrirQuestionario() {
+    if (!session || !perfil) return;
+    if (questionarioAberto && !$("modal-fundo")) {
+      // Fechou tocando fora do modal: não insiste nesta sessão
+      // (sem gravar o "visto"; na próxima abertura aparece de novo).
+      questionarioAberto = false;
+      questionarioDecididoSessao = true;
+      formAberto = false;
+      return;
+    }
+    var uidAtual = DEMO ? "demo" : session.uid;
+    if (uidAtual !== questionarioUid) {
+      questionarioUid = uidAtual;
+      questionarioDecididoSessao = false;
+    }
+    if (questionarioAberto || questionarioDecididoSessao || formAberto) return;
+    if (deveMostrarQuestionario()) abrirQuestionario(false);
+  }
+  function abrirQuestionario(refazer) {
+    var estado = {
+      tipo: tipoLojaDe(), segmento: segmentoDe(), segmentoLivre: "",
+      modos: modosDe(),
+      foto: { valor: texto(perfil && perfil.fotoPerfil) },
+      aparencia: { tema: texto(perfil && perfil.temaCatalogo),
+        estilo: texto(perfil && perfil.estiloCatalogo),
+        cor: texto(perfil && perfil.corCatalogo) }
+    };
+    var passo = 0;
+    questionarioAberto = true;
+    formAberto = true; // polling não re-renderiza por cima do modal
+    function opcao(valor, rotulo, descricao, selecionada) {
+      return '<button type="button" class="btn btn-bloco' +
+        (selecionada ? " btn-primario" : "") +
+        '" style="margin-bottom:.5rem;text-align:left" data-q-opcao="' +
+        esc(valor) + '">' + (selecionada ? "● " : "○ ") + esc(rotulo) +
+        (descricao ? '<br><span class="muted small">' + esc(descricao) +
+          "</span>" : "") + "</button>";
+    }
+    function desenhar() {
+      var corpo = '<p class="muted small">Passo ' + (passo + 1) +
+        " de 4 — deixe o catálogo com a cara da sua loja. Pode pular e " +
+        "responder depois na aba Conta.</p>";
+      if (passo === 0) {
+        corpo += "<p><strong>O que você vende?</strong></p>" +
+          opcao("alimentacao", "Alimentação",
+            "Lanche, pizza, marmita, açaí... com ingredientes e extras.",
+            estado.tipo === "alimentacao") +
+          opcao("produtos", "Produtos físicos",
+            "Roupas, cosméticos, variedades e outros produtos.",
+            estado.tipo === "produtos");
+      } else if (passo === 1) {
+        corpo += "<p><strong>" + (estado.tipo === "alimentacao"
+          ? "Qual é o tipo da sua alimentação?"
+          : "Qual é o tipo dos seus produtos?") + "</strong></p>" +
+          segmentosParaTipo(estado.tipo).map(function (seg) {
+            return opcao(seg, seg, "", estado.segmento === seg);
+          }).join("") +
+          (estado.segmento === "Outro"
+            ? campo("Qual? (opcional, ex.: Sushi)",
+                '<input id="q-segmento-livre" value="' +
+                esc(estado.segmentoLivre) + '">')
+            : "");
+      } else if (passo === 2) {
+        corpo += "<p><strong>Como o cliente recebe?</strong></p>" +
+          opcao("ambos", "Entrega e retirada",
+            "O cliente escolhe no catálogo.", estado.modos === "ambos") +
+          opcao("entrega", "Só entrega",
+            "Só delivery, sem retirada no local.", estado.modos === "entrega") +
+          opcao("retirada", "Só retirada no local",
+            "O cliente busca na loja (código no balcão).",
+            estado.modos === "retirada");
+      } else {
+        corpo += "<p><strong>Aparência rápida (opcional)</strong></p>" +
+          '<p class="muted small">Foto/logo, cor e estilo do catálogo. ' +
+          "Pode pular esta etapa e mexer depois na aba Conta.</p>" +
+          campoFoto("q-foto", estado.foto.valor, "Foto de perfil / logo da loja") +
+          campo("Tema", '<div class="chips">' +
+            [["", "Padrão"], ["claro", "Claro"], ["escuro", "Escuro"],
+             ["colorido", "Colorido"]].map(function (t) {
+              return '<button type="button" class="chip' +
+                (estado.aparencia.tema === t[0] ? " ativo" : "") +
+                '" data-q-tema="' + t[0] + '">' + t[1] + "</button>";
+            }).join("") + "</div>") +
+          campo("Estilo", '<div class="chips">' +
+            [["", "Padrão"], ["lista", "Lista"], ["grade", "Grade"],
+             ["compacto", "Compacto"]].map(function (t) {
+              return '<button type="button" class="chip' +
+                (estado.aparencia.estilo === t[0] ? " ativo" : "") +
+                '" data-q-estilo="' + t[0] + '">' + t[1] + "</button>";
+            }).join("") + "</div>") +
+          campo("Cor principal", '<div class="swatches">' + CORES.map(function (c) {
+              return '<button type="button" class="swatch' +
+                (estado.aparencia.cor === c[0] ? " ativo" : "") +
+                '" data-q-cor="' + c[0] + '" style="background:' + c[2] +
+                '">' + c[1] + "</button>";
+            }).join("") +
+            '<input type="color" id="q-cor-livre" value="' +
+            (/^#[0-9A-Fa-f]{6}$/.test(estado.aparencia.cor)
+              ? estado.aparencia.cor : "#00c2a8") +
+            '" aria-label="Cor personalizada"></div>');
+      }
+      if (passo < 3) {
+        corpo += '<button class="btn btn-primario btn-bloco" id="q-continuar">Continuar</button>';
+      } else {
+        corpo += '<button class="btn btn-primario btn-bloco" id="q-concluir">Concluir</button>' +
+          '<button class="btn btn-bloco" style="margin-top:.5rem" id="q-pular-etapa">' +
+          "Pular esta etapa (manter a aparência atual)</button>";
+      }
+      if (passo > 0) {
+        corpo += '<button class="btn btn-bloco" style="margin-top:.5rem" id="q-voltar">Voltar</button>';
+      }
+      if (passo < 3) {
+        corpo += '<button class="btn btn-bloco" style="margin-top:.5rem" id="q-pular">' +
+          (refazer ? "Cancelar (manter o perfil atual)" : "Pular por agora") +
+          "</button>";
+      }
+      modal("Perfil da loja", corpo, function (box) {
+        box.querySelectorAll("[data-q-opcao]").forEach(function (b) {
+          b.onclick = function () {
+            var valor = b.getAttribute("data-q-opcao");
+            if (passo === 0) {
+              if (estado.tipo !== valor) {
+                estado.tipo = valor; estado.segmento = "";
+                estado.segmentoLivre = "";
+              }
+            } else if (passo === 1) estado.segmento = valor;
+            else if (passo === 2) estado.modos = valor;
+            desenhar();
+          };
+        });
+        var livre = $("q-segmento-livre");
+        if (livre) livre.addEventListener("input", function () {
+          estado.segmentoLivre = texto(livre.value);
+        });
+        if (passo === 3) {
+          ligarCampoFoto("q-foto", estado.foto, 512, 90 * 1024);
+          function ligarQ(seletor, chave, attr) {
+            box.querySelectorAll(seletor).forEach(function (b) {
+              b.onclick = function () {
+                estado.aparencia[chave] = b.getAttribute(attr);
+                desenhar();
+              };
+            });
+          }
+          ligarQ("[data-q-tema]", "tema", "data-q-tema");
+          ligarQ("[data-q-estilo]", "estilo", "data-q-estilo");
+          ligarQ("[data-q-cor]", "cor", "data-q-cor");
+          $("q-cor-livre").addEventListener("input", function () {
+            estado.aparencia.cor = $("q-cor-livre").value.toUpperCase();
+          });
+        }
+        var continuar = $("q-continuar");
+        if (continuar) continuar.onclick = function () {
+          if (passo === 0 && !estado.tipo) {
+            return alert("Escolha Alimentação ou Produtos físicos, ou toque em Pular.");
+          }
+          if (passo === 1 && !estado.segmento) {
+            return alert("Escolha uma opção, ou toque em Pular.");
+          }
+          passo++; desenhar();
+        };
+        var concluir = $("q-concluir");
+        if (concluir) concluir.onclick = function () {
+          concluirQuestionario(estado, true, refazer);
+        };
+        var pularEtapa = $("q-pular-etapa");
+        if (pularEtapa) pularEtapa.onclick = function () {
+          concluirQuestionario(estado, false, refazer);
+        };
+        var voltar = $("q-voltar");
+        if (voltar) voltar.onclick = function () { passo--; desenhar(); };
+        var pular = $("q-pular");
+        if (pular) pular.onclick = function () { pularQuestionario(refazer); };
+      });
+    }
+    desenhar();
+  }
+  function fecharQuestionario(refazer) {
+    questionarioDecididoSessao = true;
+    questionarioAberto = false;
+    fecharModal();
+    formAberto = false;
+    if (refazer) view = "conta";
+  }
+  function pularQuestionario(refazer) {
+    fecharQuestionario(refazer);
+    if (perfil) perfil.questionarioPerfilVisto = true;
+    // Grava só o "visto", no documento privado (nunca no espelho).
+    updateDoc("estabelecimentos", session.uid, {
+      questionarioPerfilVisto: true, updatedAtMillis: Date.now()
+    }).then(function () {
+      toast("Tudo bem! Responda quando quiser em Conta → Perfil da loja.");
+      return atualizar(false);
+    }).catch(function (e) {
+      alert("Não foi possível salvar: " + erroAmigavel(e) +
+        "\n\nVocê pode responder depois em Conta → Perfil da loja.");
+      render();
+    });
+  }
+  function concluirQuestionario(estado, aplicarAparencia, refazer) {
+    fecharQuestionario(refazer);
+    var segmento = texto(estado.segmento);
+    if (segmento === "Outro" && texto(estado.segmentoLivre)) {
+      segmento = texto(estado.segmentoLivre);
+    }
+    perfil = perfil || {};
+    perfil.tipoLoja = estado.tipo;
+    perfil.segmento = segmento;
+    perfil.modosAtendimento = estado.modos;
+    perfil.questionarioPerfilVisto = true;
+    if (aplicarAparencia) {
+      perfil.fotoPerfil = estado.foto.valor;
+      perfil.temaCatalogo = estado.aparencia.tema;
+      perfil.estiloCatalogo = estado.aparencia.estilo;
+      perfil.corCatalogo = estado.aparencia.cor;
+    }
+    var publico = {
+      tipoLoja: estado.tipo, segmento: segmento,
+      modosAtendimento: estado.modos, updatedAtMillis: Date.now()
+    };
+    if (aplicarAparencia) {
+      publico.fotoPerfil = estado.foto.valor;
+      publico.temaCatalogo = estado.aparencia.tema;
+      publico.estiloCatalogo = estado.aparencia.estilo;
+      publico.corCatalogo = estado.aparencia.cor;
+    }
+    var privado = Object.assign({}, publico,
+      { questionarioPerfilVisto: true }); // só no privado
+    updateDoc("estabelecimentos", session.uid, privado).then(function () {
+      return getDoc("catalogos", session.uid);
+    }).then(function (espelhoExistente) {
+      if (espelhoExistente) {
+        return updateDoc("catalogos", session.uid, publico);
+      }
+      // Espelho inexistente só é criado para loja sem plano/em teste
+      // (não liberar catálogo de loja ativa/suspensa por engano).
+      var estadoPlano = planoEstado();
+      if (estadoPlano !== "sem_plano" && estadoPlano !== "trial") return null;
+      var p = perfil || {};
+      var espelho = {
+        nome: texto(p.nome), descricao: texto(p.descricao),
+        endereco: texto(p.endereco), telefone: texto(p.telefone),
+        slug: texto(p.slug), aberto: p.aberto !== false,
+        pixChave: texto(p.pixChave), catalogoAtivo: !!p.catalogoAtivo,
+        fotoPerfil: texto(p.fotoPerfil), temaCatalogo: texto(p.temaCatalogo),
+        estiloCatalogo: texto(p.estiloCatalogo),
+        corCatalogo: texto(p.corCatalogo),
+        tipoLoja: tipoLojaDe(p), segmento: segmentoDe(p),
+        modosAtendimento: modosDe(p),
+        ownerUid: session.uid, updatedAtMillis: Date.now()
+      };
+      if (texto(p.planoStatus)) espelho.planoStatus = texto(p.planoStatus);
+      if (num(p.planoVencimentoMillis)) {
+        espelho.planoVencimentoMillis = num(p.planoVencimentoMillis);
+      }
+      if (num(p.trialFimMillis)) espelho.trialFimMillis = num(p.trialFimMillis);
+      return updateDoc("catalogos", session.uid, espelho);
+    }).then(function () {
+      toast("Perfil da loja salvo: " + tipoLojaLabel() +
+        (segmento ? " • " + segmento : "") + " • " + modosLabel() +
+        (DEMO ? " (demonstração)" : ""));
+      return atualizar(false);
+    }).catch(function (e) {
+      alert("Não foi possível salvar o perfil: " + erroAmigavel(e) +
+        "\n\nConfira a internet e as regras do Firestore, e responda " +
+        "de novo em Conta → Perfil da loja.");
+      render();
+    });
+  }
+  // Cartão "Perfil da loja" da Conta (+ convite se ainda sem tipo).
+  function perfilLojaHtml() {
+    var semTipo = !tipoLojaDe();
+    return '<section class="card"><h3>Perfil da loja</h3>' +
+      (semTipo
+        ? '<p class="muted">Responda o questionário rápido para deixar o ' +
+          "catálogo com a cara da sua loja: o que você vende, o segmento " +
+          "e se é entrega, retirada ou os dois. Loja de alimentação " +
+          "ganha ingredientes e extras.</p>"
+        : "<p>Tipo: <strong>" + esc(tipoLojaLabel()) + "</strong><br>" +
+          "Segmento: <strong>" + esc(segmentoDe() || "—") + "</strong><br>" +
+          "Atendimento: <strong>" + esc(modosLabel()) + "</strong></p>") +
+      '<button class="btn btn-primario btn-bloco" id="btn-questionario">' +
+      (semTipo ? "Responder questionário" : "Alterar perfil da loja") +
+      "</button></section>";
+  }
+
   /* ---------------- produtos e bairros ---------------- */
   function renderProdutos() {
     $("main").innerHTML = titulo("Produtos", "Itens e preços do catálogo digital.") +
@@ -2364,7 +2988,17 @@ window.CATALOGO_CONFIG = {
       campo("Descrição", '<textarea id="p-descricao">' + esc(p && p.descricao || "") + "</textarea>") +
       '<div class="grid-2"><div>' + campo("Preço (R$) *", '<input id="p-preco" inputmode="decimal" value="' + esc(moneyInput(p && p.preco)) + '">') +
       '</div><div>' + campo("Categoria", '<input id="p-categoria" value="' + esc(p && p.categoria || "") + '">') + "</div></div>" +
+      // Sugestões de categoria conforme o segmento do questionário
+      // (chips clicáveis que preenchem o campo; pode digitar outra).
+      (categoriasSugeridas(tipoLojaDe(), segmentoDe()).length
+        ? '<div class="chips">' + categoriasSugeridas(tipoLojaDe(), segmentoDe())
+            .map(function (cat) {
+              return '<button type="button" class="chip" data-categoria="' +
+                esc(cat) + '">' + esc(cat) + "</button>";
+            }).join("") + "</div>"
+        : "") +
       campoFoto("p-foto", foto.valor, "Foto do produto") +
+      ingredientesProdutoHtml(p) +
       '<div class="card promo-card"><h3>🔥 Promoção do dia</h3>' +
       (p && promocaoEncerrada(p)
         ? '<p class="muted small">A promoção anterior terminou. Ligue, confira o valor e escolha o tempo para reativar.</p>' : "") +
@@ -2391,6 +3025,15 @@ window.CATALOGO_CONFIG = {
       (p ? '<button class="btn btn-vermelho" type="button" id="p-excluir">Excluir produto</button>' : "") +
       '<button class="btn btn-primario" type="submit">Salvar produto</button></div></form>';
     ligarCampoFoto("p-foto", foto, 800, 135 * 1024);
+    document.querySelectorAll("[data-categoria]").forEach(function (b) {
+      b.onclick = function () {
+        $("p-categoria").value = b.getAttribute("data-categoria");
+      };
+    });
+    var atalhoIng = $("p-cadastrar-ingredientes");
+    if (atalhoIng) atalhoIng.onclick = function () {
+      formAberto = false; view = "ingredientes"; render();
+    };
     function sincronizarPromo() { $("p-promo-campos").hidden = !$("p-promo").checked; }
     $("p-promo").onchange = sincronizarPromo;
     sincronizarPromo();
@@ -2425,6 +3068,12 @@ window.CATALOGO_CONFIG = {
         precoPromocional: precoPromo > 0 ? precoPromo : num(p && p.precoPromocional),
         promocaoFimMillis: promoLigada ? fimPromo : 0,
         categoria: texto($("p-categoria").value), fotoUrl: foto.valor,
+        // Ingredientes (só alimentação marca; nos outros tipos mantém
+        // o que já estava gravado, sem apagar marcação antiga).
+        ingredientesIds: ehAlimentacao()
+          ? idsMarcados("data-ing-vai") : idsLimpos(p && p.ingredientesIds),
+        extrasIds: ehAlimentacao()
+          ? idsMarcados("data-ing-extra") : idsLimpos(p && p.extrasIds),
         disponivel: $("p-disponivel").checked,
         ordem: p ? num(p.ordem) : produtos.reduce(function (m, x) { return Math.max(m, num(x.ordem)); }, 0) + 1,
         createdAtMillis: p ? num(p.createdAtMillis, now) : now, updatedAtMillis: now
@@ -2654,6 +3303,7 @@ window.CATALOGO_CONFIG = {
           }).join("") + "</div>"
         : '<p class="muted">Nenhum plano de renovação disponível no momento.</p>') +
       '<button class="btn btn-bloco" id="btn-suporte" style="margin-top:1rem">Falar com suporte / ADM</button></section>' +
+      perfilLojaHtml() +
       '<form id="form-conta" class="card"><h3>Dados da loja</h3><div class="grid-2"><div>' +
       campo("Nome da loja *", '<input id="c-nome" required value="' + esc(p.nome || "") + '">') +
       campo("Descrição", '<textarea id="c-descricao">' + esc(p.descricao || "") + "</textarea>") +
@@ -2697,6 +3347,7 @@ window.CATALOGO_CONFIG = {
       '<button class="btn btn-primario btn-bloco" type="submit">Salvar configurações</button></form>';
     ligarCampoFoto("c-foto", foto, 512, 90 * 1024);
     $("btn-suporte").onclick = abrirSuporte;
+    $("btn-questionario").onclick = function () { abrirQuestionario(true); };
     var copiar = $("copiar-link");
     if (copiar) copiar.onclick = function () {
       navigator.clipboard.writeText(linkCatalogo(p.slug)).then(function () {
@@ -2746,7 +3397,12 @@ window.CATALOGO_CONFIG = {
       telefone: whatsappLoja, slug: slug, aberto: $("c-loja-aberta").checked,
       pixChave: texto($("c-pix").value), catalogoAtivo: $("c-loja-aberta").checked,
       fotoPerfil: fotoPerfil, temaCatalogo: aparencia.tema,
-      estiloCatalogo: aparencia.estilo, corCatalogo: aparencia.cor
+      estiloCatalogo: aparencia.estilo, corCatalogo: aparencia.cor,
+      // Perfil da loja (público): salvar a Conta não apaga o que o
+      // questionário gravou. questionarioPerfilVisto fica fora daqui
+      // de propósito (é privado e este objeto também vai ao espelho).
+      tipoLoja: tipoLojaDe(anterior), segmento: segmentoDe(anterior),
+      modosAtendimento: modosDe(anterior)
     };
     var checarSlug = slug && slug !== texto(anterior.slug)
       ? getDoc("slugs", slug).then(function (existente) {
@@ -3300,7 +3956,8 @@ window.CATALOGO_CONFIG = {
     var uidLoja = loja.id;
     // Filhos primeiro, nesta ordem; estabelecimentos por último.
     var passos = [
-      ["produtos", "estabelecimentoId"], ["bairros", "estabelecimentoId"],
+      ["produtos", "estabelecimentoId"], ["ingredientes", "estabelecimentoId"],
+      ["bairros", "estabelecimentoId"],
       ["comandas", "estabelecimentoId"], ["mensagens", "estabelecimentoId"],
       ["pagamentos", "estabelecimentoId"], ["motoboys", "estabelecimentoId"],
       ["slugs", "ownerUid"], ["codigos", "ownerUid"]
@@ -3331,7 +3988,8 @@ window.CATALOGO_CONFIG = {
       '<div class="erro">Atenção: excluir "' + esc(nome) +
       '" é IRREVERSÍVEL e não tem desfazer.</div>' +
       "<p>Serão apagados para sempre: o cadastro da loja e o catálogo " +
-      "(o link para de funcionar), produtos, bairros, pedidos/comandas, " +
+      "(o link para de funcionar), produtos, ingredientes, bairros, " +
+      "pedidos/comandas, " +
       "mensagens do chat, pagamentos, motoboys vinculados, endereço do " +
       "catálogo e código de pareamento.</p>" +
       "<p>O login (e-mail e senha) <strong>não</strong> é apagado, mas fica " +
