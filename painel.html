@@ -169,6 +169,19 @@ td,th{padding:.45rem .3rem;border-bottom:1px solid #223145;text-align:left;verti
 .btn-info-loja{flex:0 0 auto;border:0;border-radius:999px;background:var(--card2);color:var(--text);font-weight:800;font-size:.88rem;padding:.45rem .8rem;min-height:38px}
 .btn-info-loja:hover{filter:brightness(1.15)}
 
+/* horário de funcionamento (Conta): uma linha por dia */
+.horario-linha{display:grid;grid-template-columns:minmax(120px,1fr) auto auto auto;gap:.6rem;align-items:center;padding:.45rem 0;border-bottom:1px solid #223145}
+.horario-linha:last-of-type{border-bottom:0}
+.horario-dia{font-weight:800}
+.horario-fechado{padding:0}
+.horario-campo{display:flex;align-items:center;gap:.45rem;font-weight:700;color:var(--muted)}
+.horario-campo input[type="time"]{background:var(--card);color:var(--text);border:1px solid #2b3a4a;border-radius:10px;padding:.55rem .6rem;min-height:44px;font:inherit}
+.horario-campo input[type="time"]:disabled{opacity:.4}
+@media (max-width:640px){
+  .horario-linha{grid-template-columns:1fr auto}
+  .horario-campo{justify-content:space-between}
+}
+
 </style>
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Crect width='100' height='100' rx='22' fill='%2300c2a8'/%3E%3Ctext x='50' y='68' font-size='54' text-anchor='middle' fill='%230b0f14' font-family='sans-serif' font-weight='bold'%3EM%3C/text%3E%3C/svg%3E">
 </head>
@@ -209,6 +222,14 @@ window.CATALOGO_CONFIG = {
    cadastrado em config/sistema. Nenhum segredo neste arquivo: só a chave
    pública web do Firebase (identifica o projeto; quem protege são as
    regras do Firestore). A sessão fica no localStorage deste navegador.
+   Horário de funcionamento (Conta): horarioAutomatico/
+   horariosFuncionamento/horarioManualAberto/horarioManualAteMillis
+   no privado e no espelho (ver HORARIO-LOGIC). Com o automático
+   ligado, a pílula de Pedidos mostra o estado efetivo e o clique
+   vira override manual até a próxima virada (catalogoAtivo fica
+   ligado para o catálogo mostrar "Loja fechada" com o cardápio);
+   ao carregar o perfil e ao salvar o horário, "aberto" é
+   sincronizado com o efetivo no privado e no espelho.
    Demonstração: abrir com ?demo=1 usa dados fictícios locais (sem rede,
    sem salvar sessão) para testar pedidos, impressão, comanda manual e
    o Admin (inclusive excluir loja fictícia).
@@ -248,6 +269,9 @@ window.CATALOGO_CONFIG = {
   var adminInfoLojaId = null;    // loja aberta em Admin → Informações
   var primeiraCarga = true, alertados = carregarAlertados();
   var pollTimer = null, pagamentoTimer = null, audioCtx = null, somAte = 0;
+  // Sincronização aberto=efetivo (horário automático): uma tentativa
+  // por divergência, sem loop se o servidor recusar.
+  var sincronizandoHorario = false, sincronizacaoHorarioTentada = "";
 
   /* ---------------- utilidades ---------------- */
   function $(id) { return document.getElementById(id); }
@@ -299,6 +323,260 @@ window.CATALOGO_CONFIG = {
     if (DEMO) return; // demonstração não mistura com a sessão real
     try { localStorage.setItem(ALERTED_KEY, JSON.stringify(Array.from(alertados).slice(-300))); } catch (e) {}
   }
+
+  /* ============================================================
+     HORARIO-LOGIC:START
+     Horário de funcionamento (lógica pura, sem DOM/rede, extraível
+     para teste em Node; mesma regra no catálogo, no painel e no app):
+       horarioAutomatico: boolean (padrão false)
+       horariosFuncionamento: 14 inteiros, pares abre/fecha em
+         minutos de segunda a domingo; -1,-1 = fechado no dia;
+         abre 0..1439, fecha 1..2879; fecha acima de 1440 vira a
+         meia-noite (18:00–02:00 = [1080, 1560]).
+       horarioManualAberto: boolean; horarioManualAteMillis:
+         número (0 = sem override manual).
+     Estado efetivo: automático desligado = campo "aberto"; ligado
+     com override ativo = horarioManualAberto; senão o horário de
+     America/Sao_Paulo (Intl, com fallback UTC-3 fixo), contando o
+     intervalo de hoje e o transbordo do intervalo de ontem.
+     ============================================================ */
+  var HORARIO_DIAS = ["segunda", "terça", "quarta", "quinta", "sexta",
+    "sábado", "domingo"];
+  var HORARIO_DIAS_LABEL = ["Segunda-feira", "Terça-feira", "Quarta-feira",
+    "Quinta-feira", "Sexta-feira", "Sábado", "Domingo"];
+  var HORARIO_DIA_MS = 86400000;
+  var fmtHorarioSP = null;
+  var fmtHorarioSPTentado = false;
+
+  function horarioInteiro(v) {
+    var n = typeof v === "number" ? v
+      : (typeof v === "string" && v.trim() !== "" ? parseFloat(v) : NaN);
+    return isFinite(n) ? Math.floor(n) : NaN;
+  }
+  // Par inválido (fora das faixas, fecha <= abre ou só um -1) vira
+  // dia fechado: dado estranho nunca abre a loja por engano.
+  function normalizarHorariosFuncionamento(valor) {
+    var out = [];
+    for (var i = 0; i < 7; i++) {
+      var abre = Array.isArray(valor) ? horarioInteiro(valor[i * 2]) : NaN;
+      var fecha = Array.isArray(valor) ? horarioInteiro(valor[i * 2 + 1]) : NaN;
+      if (abre >= 0 && abre <= 1439 && fecha >= 1 && fecha <= 2879 &&
+          fecha > abre) {
+        out.push(abre, fecha);
+      } else {
+        out.push(-1, -1);
+      }
+    }
+    return out;
+  }
+  function formatarMinutosHorario(minutos) {
+    var m = ((Math.floor(minutos) % 1440) + 1440) % 1440;
+    var h = Math.floor(m / 60), mm = m % 60;
+    return (h < 10 ? "0" : "") + h + ":" + (mm < 10 ? "0" : "") + mm;
+  }
+  // Data/hora de parede em America/Sao_Paulo para um instante:
+  // diaSemana 0=segunda..6=domingo, minutos do dia e o epoch da
+  // meia-noite desse dia (para montar viradas/próxima abertura).
+  function partesHorarioSaoPaulo(agora) {
+    agora = isFinite(agora) ? agora : Date.now();
+    try {
+      if (!fmtHorarioSPTentado) {
+        fmtHorarioSPTentado = true;
+        fmtHorarioSP = new Intl.DateTimeFormat("en-US", {
+          timeZone: "America/Sao_Paulo", weekday: "short",
+          day: "2-digit", month: "2-digit",
+          hour: "2-digit", minute: "2-digit", second: "2-digit",
+          hourCycle: "h23"
+        });
+      }
+      if (fmtHorarioSP) {
+        var partes = {};
+        fmtHorarioSP.formatToParts(new Date(agora)).forEach(function (p) {
+          partes[p.type] = p.value;
+        });
+        var dias = { Mon: 0, Tue: 1, Wed: 2, Thu: 3, Fri: 4, Sat: 5, Sun: 6 };
+        var diaSemana = dias[partes.weekday];
+        var hora = parseInt(partes.hour, 10) % 24;
+        var minuto = parseInt(partes.minute, 10);
+        var segundo = parseInt(partes.second, 10);
+        if (diaSemana != null && isFinite(hora) && isFinite(minuto) &&
+            isFinite(segundo)) {
+          var msDoDia = (((hora * 60 + minuto) * 60) + segundo) * 1000 +
+            (((agora % 1000) + 1000) % 1000);
+          return {
+            diaSemana: diaSemana, minutos: hora * 60 + minuto,
+            diaMes: parseInt(partes.day, 10),
+            mes: parseInt(partes.month, 10),
+            meiaNoiteMillis: agora - msDoDia
+          };
+        }
+      }
+    } catch (e) { /* sem Intl/fuso: cai no UTC-3 fixo abaixo */ }
+    var deslocado = new Date(agora - 3 * 3600000);
+    var msDoDiaUtc = (((deslocado.getUTCHours() * 60 +
+      deslocado.getUTCMinutes()) * 60) + deslocado.getUTCSeconds()) * 1000 +
+      deslocado.getUTCMilliseconds();
+    return {
+      diaSemana: (deslocado.getUTCDay() + 6) % 7,
+      minutos: deslocado.getUTCHours() * 60 + deslocado.getUTCMinutes(),
+      diaMes: deslocado.getUTCDate(), mes: deslocado.getUTCMonth() + 1,
+      meiaNoiteMillis: agora - msDoDiaUtc
+    };
+  }
+  // Aberta pelo horário cadastrado neste instante (sem override)?
+  // Intervalo de hoje + transbordo do de ontem (fecha > 1440).
+  function abertoPorHorarios(horarios, agora) {
+    horarios = normalizarHorariosFuncionamento(horarios);
+    var partes = partesHorarioSaoPaulo(agora);
+    var abreHoje = horarios[partes.diaSemana * 2];
+    var fechaHoje = horarios[partes.diaSemana * 2 + 1];
+    if (abreHoje >= 0 && partes.minutos >= abreHoje &&
+        partes.minutos < fechaHoje) return true;
+    var ontem = (partes.diaSemana + 6) % 7;
+    var fechaOntem = horarios[ontem * 2 + 1];
+    return fechaOntem > 1440 && partes.minutos < fechaOntem - 1440;
+  }
+  function camposHorarioDe(p) {
+    p = p || {};
+    var ate = horarioInteiro(p.horarioManualAteMillis);
+    return {
+      horarioAutomatico: p.horarioAutomatico === true,
+      horariosFuncionamento:
+        normalizarHorariosFuncionamento(p.horariosFuncionamento),
+      horarioManualAberto: p.horarioManualAberto === true,
+      horarioManualAteMillis: isFinite(ate) && ate > 0 ? ate : 0
+    };
+  }
+  function temCamposHorario(p) {
+    return !!p && ("horarioAutomatico" in p ||
+      "horariosFuncionamento" in p || "horarioManualAberto" in p ||
+      "horarioManualAteMillis" in p);
+  }
+  function estadoHorarioLoja(p, agora) {
+    agora = isFinite(agora) ? agora : Date.now();
+    var campos = camposHorarioDe(p);
+    var porHorario = abertoPorHorarios(campos.horariosFuncionamento, agora);
+    var overrideAtivo = campos.horarioAutomatico &&
+      campos.horarioManualAteMillis > agora;
+    var aberta = !campos.horarioAutomatico
+      ? (!p || p.aberto !== false)
+      : overrideAtivo ? campos.horarioManualAberto : porHorario;
+    return {
+      automatico: campos.horarioAutomatico, aberta: aberta,
+      abertaPorHorario: porHorario, overrideAtivo: overrideAtivo,
+      manualAberto: campos.horarioManualAberto,
+      manualAteMillis: campos.horarioManualAteMillis,
+      horariosFuncionamento: campos.horariosFuncionamento
+    };
+  }
+  // Próxima virada do horário cadastrado (aberta<->fechada) em até
+  // 8 dias; 0 se não houver (ex.: semana toda fechada/aberta).
+  // Fronteira que não muda o estado (intervalos sobrepostos) não
+  // conta como virada.
+  function proximaViradaHorario(horarios, agora) {
+    horarios = normalizarHorariosFuncionamento(horarios);
+    agora = isFinite(agora) ? agora : Date.now();
+    var atual = abertoPorHorarios(horarios, agora);
+    var limite = agora + 8 * HORARIO_DIA_MS;
+    var partes = partesHorarioSaoPaulo(agora);
+    var candidatos = [];
+    for (var offset = -1; offset <= 8; offset++) {
+      var dia = ((partes.diaSemana + offset) % 7 + 7) % 7;
+      var abre = horarios[dia * 2], fecha = horarios[dia * 2 + 1];
+      if (abre < 0) continue;
+      var base = partes.meiaNoiteMillis + offset * HORARIO_DIA_MS;
+      [base + abre * 60000, base + fecha * 60000].forEach(function (t) {
+        if (t > agora && t <= limite) candidatos.push(t);
+      });
+    }
+    candidatos.sort(function (a, b) { return a - b; });
+    for (var i = 0; i < candidatos.length; i++) {
+      if (abertoPorHorarios(horarios, candidatos[i]) !== atual) {
+        return candidatos[i];
+      }
+    }
+    return 0;
+  }
+  // Override manual vale até a próxima virada; sem virada em
+  // 8 dias, vale por 7 dias.
+  function ateOverrideManualHorario(horarios, agora) {
+    agora = isFinite(agora) ? agora : Date.now();
+    return proximaViradaHorario(horarios, agora) ||
+      agora + 7 * HORARIO_DIA_MS;
+  }
+  // Próxima abertura efetiva (só com automático ligado e loja
+  // fechada agora): próximo início de intervalo ou o fim do
+  // override manual fechado, o que abrir a loja primeiro.
+  function proximaAberturaHorario(p, agora) {
+    agora = isFinite(agora) ? agora : Date.now();
+    var estado = estadoHorarioLoja(p, agora);
+    if (!estado.automatico || estado.aberta) return null;
+    var limite = Math.max(agora + 8 * HORARIO_DIA_MS,
+      estado.overrideAtivo ? estado.manualAteMillis + 8 * HORARIO_DIA_MS : 0);
+    var partes = partesHorarioSaoPaulo(agora);
+    var candidatos = [];
+    if (estado.overrideAtivo) candidatos.push(estado.manualAteMillis);
+    var maxOffset = Math.min(400,
+      Math.ceil((limite - partes.meiaNoiteMillis) / HORARIO_DIA_MS) + 1);
+    for (var offset = 0; offset <= maxOffset; offset++) {
+      var dia = (partes.diaSemana + offset) % 7;
+      var abre = estado.horariosFuncionamento[dia * 2];
+      if (abre < 0) continue;
+      var t = partes.meiaNoiteMillis + offset * HORARIO_DIA_MS + abre * 60000;
+      if (t > agora && t <= limite) candidatos.push(t);
+    }
+    candidatos.sort(function (a, b) { return a - b; });
+    for (var i = 0; i < candidatos.length; i++) {
+      if (estadoHorarioLoja(p, candidatos[i]).aberta) {
+        var pc = partesHorarioSaoPaulo(candidatos[i]);
+        return {
+          millis: candidatos[i],
+          diaOffset: Math.round(
+            (pc.meiaNoiteMillis - partes.meiaNoiteMillis) / HORARIO_DIA_MS),
+          diaSemana: pc.diaSemana, minutos: pc.minutos,
+          diaMes: pc.diaMes, mes: pc.mes
+        };
+      }
+    }
+    return null;
+  }
+  function textoProximaAberturaHorario(p, agora) {
+    var prox = proximaAberturaHorario(p, agora);
+    if (!prox) return "";
+    var hora = formatarMinutosHorario(prox.minutos);
+    if (prox.diaOffset === 0) return "Abre hoje às " + hora;
+    if (prox.diaOffset === 1) return "Abre amanhã às " + hora;
+    var texto = "Abre " + HORARIO_DIAS[prox.diaSemana];
+    if (prox.diaOffset > 6) {
+      texto += " (" + (prox.diaMes < 10 ? "0" : "") + prox.diaMes + "/" +
+        (prox.mes < 10 ? "0" : "") + prox.mes + ")";
+    }
+    return texto + " às " + hora;
+  }
+  // "11:00–22:00" / "18:00–02:00" do dia de hoje; "" se fechado hoje.
+  function horarioHojeTexto(horarios, agora) {
+    horarios = normalizarHorariosFuncionamento(horarios);
+    var dia = partesHorarioSaoPaulo(agora).diaSemana;
+    var abre = horarios[dia * 2], fecha = horarios[dia * 2 + 1];
+    if (abre < 0) return "";
+    return formatarMinutosHorario(abre) + "–" + formatarMinutosHorario(fecha);
+  }
+  var HorarioLogic = {
+    dias: HORARIO_DIAS, diasLabel: HORARIO_DIAS_LABEL,
+    normalizarHorariosFuncionamento: normalizarHorariosFuncionamento,
+    formatarMinutosHorario: formatarMinutosHorario,
+    partesHorarioSaoPaulo: partesHorarioSaoPaulo,
+    abertoPorHorarios: abertoPorHorarios,
+    camposHorarioDe: camposHorarioDe,
+    temCamposHorario: temCamposHorario,
+    estadoHorarioLoja: estadoHorarioLoja,
+    proximaViradaHorario: proximaViradaHorario,
+    ateOverrideManualHorario: ateOverrideManualHorario,
+    proximaAberturaHorario: proximaAberturaHorario,
+    textoProximaAberturaHorario: textoProximaAberturaHorario,
+    horarioHojeTexto: horarioHojeTexto
+  };
+  /* HORARIO-LOGIC:END */
 
   /* Alerta sonoro: no máximo 5 segundos, para ao aceitar/abrir/cancelar. */
   function pararSom() { somAte = 0; }
@@ -440,6 +718,14 @@ window.CATALOGO_CONFIG = {
         // o "visto" é privado e o espelho abaixo apaga o campo.
         tipoLoja: "", segmento: "", modosAtendimento: "ambos",
         questionarioPerfilVisto: false,
+        // Horários cadastrados (seg–sex 9–18, sáb 9–12, dom fechado)
+        // com o automático desligado: dá para ligar na Conta e testar
+        // a pílula/override na demonstração, sem a loja demo nascer
+        // fechada dependendo da hora em que abrir.
+        horarioAutomatico: false,
+        horariosFuncionamento: [540, 1080, 540, 1080, 540, 1080, 540, 1080,
+          540, 1080, 540, 720, -1, -1],
+        horarioManualAberto: false, horarioManualAteMillis: 0,
         ownerUid: id, createdAtMillis: now - 10 * DIA, updatedAtMillis: now
       }, plano || {});
     }
@@ -1010,20 +1296,164 @@ window.CATALOGO_CONFIG = {
   }
 
   /* ---------------- abrir/fechar loja e catálogo (botão único) ---------------- */
-  // Um botão só alterna "aberto" e "catalogoAtivo" juntos (v1.15), igual
-  // ao app. Estado mostrado: aberta só se os dois estiverem ligados; se
-  // estavam diferentes, mostra fechada e ao abrir deixa os dois iguais.
-  // Plano vencido/suspenso continua bloqueando independente do botão.
+  // Um botão só (v1.15), igual ao app. Automático desligado: alterna
+  // "aberto" e "catalogoAtivo" juntos; aberta só se os dois estiverem
+  // ligados (se estavam diferentes, mostra fechada e ao abrir iguala).
+  // Automático ligado: a pílula mostra o estado EFETIVO do horário
+  // (cadastrado ou override manual) e o clique vira override manual
+  // até a próxima virada, sincronizando aberto=override e mantendo
+  // catalogoAtivo ligado (o catálogo mostra "Loja fechada" com o
+  // cardápio e a próxima abertura, em vez de sumir). Plano
+  // vencido/suspenso continua bloqueando independente do botão.
+  function estadoHorarioAtual(agora) {
+    return estadoHorarioLoja(perfil || {}, agora);
+  }
   function lojaAberta() {
     var p = perfil || {};
+    if (p.horarioAutomatico === true) return estadoHorarioAtual().aberta;
     return p.aberto !== false && !!p.catalogoAtivo;
+  }
+  // "hoje às 22:00" / "amanhã às 09:00" / "segunda às 09:00"
+  // (data de parede em America/Sao_Paulo, igual ao catálogo).
+  function rotuloAteHorario(millis, agora) {
+    var partes = partesHorarioSaoPaulo(agora);
+    var alvo = partesHorarioSaoPaulo(millis);
+    var diaOffset = Math.round(
+      (alvo.meiaNoiteMillis - partes.meiaNoiteMillis) / HORARIO_DIA_MS);
+    var hora = formatarMinutosHorario(alvo.minutos);
+    if (diaOffset === 0) return "hoje às " + hora;
+    if (diaOffset === 1) return "amanhã às " + hora;
+    var texto = HORARIO_DIAS[alvo.diaSemana];
+    if (diaOffset > 6) {
+      texto += " (" + (alvo.diaMes < 10 ? "0" : "") + alvo.diaMes + "/" +
+        (alvo.mes < 10 ? "0" : "") + alvo.mes + ")";
+    }
+    return texto + " às " + hora;
+  }
+  // Frase do estado efetivo (dica da pílula e status na Conta).
+  function detalheHorarioEfetivo(estado, agora) {
+    estado = estado || estadoHorarioAtual(agora);
+    if (!estado.automatico) return "";
+    if (estado.overrideAtivo) {
+      return (estado.manualAberto ? "Aberta" : "Fechada") +
+        " manualmente até " + rotuloAteHorario(estado.manualAteMillis, agora) +
+        "; depois volta ao horário automático.";
+    }
+    if (estado.aberta) {
+      var virada = proximaViradaHorario(estado.horariosFuncionamento, agora);
+      return "Aberta pelo horário automático" +
+        (virada ? "; fecha " + rotuloAteHorario(virada, agora) : "") + ".";
+    }
+    var proxima = textoProximaAberturaHorario(perfil || {}, agora);
+    return "Fechada pelo horário automático" +
+      (proxima ? ". " + proxima + "." : " (sem próxima abertura cadastrada).");
+  }
+  // Espelho público completo (para criar quando ainda não existe),
+  // a partir do perfil já mesclado com os campos novos.
+  function espelhoCompletoLoja(campos) {
+    var p = Object.assign({}, perfil || {}, campos || {});
+    var espelho = {
+      nome: texto(p.nome), descricao: texto(p.descricao),
+      endereco: texto(p.endereco), telefone: texto(p.telefone),
+      slug: texto(p.slug), aberto: p.aberto !== false,
+      pixChave: texto(p.pixChave), catalogoAtivo: !!p.catalogoAtivo,
+      fotoPerfil: texto(p.fotoPerfil), temaCatalogo: texto(p.temaCatalogo),
+      estiloCatalogo: texto(p.estiloCatalogo),
+      corCatalogo: texto(p.corCatalogo),
+      tipoLoja: tipoLojaDe(p), segmento: segmentoDe(p),
+      modosAtendimento: modosDe(p),
+      ownerUid: session.uid, updatedAtMillis: Date.now()
+    };
+    if (temCamposHorario(p)) {
+      Object.assign(espelho, camposHorarioDe(p));
+      if (espelho.horarioAutomatico) {
+        // Automático ligado: espelho já nasce sincronizado, com o
+        // catálogo visível para mostrar aberta/fechada pelo horário.
+        espelho.aberto = estadoHorarioLoja(p).aberta;
+        espelho.catalogoAtivo = true;
+      }
+    }
+    if (texto(p.planoStatus)) espelho.planoStatus = texto(p.planoStatus);
+    if (num(p.planoVencimentoMillis)) {
+      espelho.planoVencimentoMillis = num(p.planoVencimentoMillis);
+    }
+    if (num(p.trialFimMillis)) espelho.trialFimMillis = num(p.trialFimMillis);
+    return espelho;
+  }
+  // Grava campos no documento privado e no espelho público (PATCH
+  // parcial). Espelho inexistente só é criado para loja sem plano ou
+  // em teste — ativa/suspensa/vencida sem espelho aguarda o Admin
+  // (criar sem plano liberaria o catálogo). Retorna "ok"/"sem-espelho".
+  function gravarPrivadoEEspelho(camposPrivado, camposEspelho) {
+    camposEspelho = camposEspelho || camposPrivado;
+    return updateDoc("estabelecimentos", session.uid, camposPrivado)
+      .then(function () { return getDoc("catalogos", session.uid); })
+      .then(function (espelhoExistente) {
+        if (espelhoExistente) {
+          return updateDoc("catalogos", session.uid, camposEspelho)
+            .then(function () { return "ok"; });
+        }
+        var estado = planoEstado();
+        if (estado === "sem_plano" || estado === "trial") {
+          return updateDoc("catalogos", session.uid,
+            espelhoCompletoLoja(camposEspelho))
+            .then(function () { return "ok"; });
+        }
+        return "sem-espelho";
+      });
+  }
+  function aplicarCamposPerfil(campos) {
+    perfil = perfil || {};
+    Object.assign(perfil, campos);
+  }
+  // Ao carregar o perfil (e a cada polling, para a virada entrar
+  // sozinha com o painel aberto): com o automático ligado, se o
+  // campo "aberto" divergir do efetivo — ou o catálogo estiver
+  // desligado — sincroniza aberto=efetivo e catalogoAtivo ligado no
+  // privado e no espelho (o espelho também recebe os campos de
+  // horário, para o catálogo virar sozinho mesmo sem o painel).
+  // Uma tentativa por divergência: se o servidor recusar, não fica
+  // tentando a cada polling (sem loop); a próxima virada tenta de novo.
+  function sincronizarAbertoEfetivo() {
+    if (!session || !perfil || sincronizandoHorario) return;
+    if (perfil.ownerUid && perfil.ownerUid !== session.uid) return;
+    if (!perfil.ownerUid && !perfil.nome) return;
+    var estado = estadoHorarioAtual();
+    if (!estado.automatico) return;
+    if ((perfil.aberto !== false) === estado.aberta &&
+        perfil.catalogoAtivo === true) return;
+    var chave = session.uid + "|" + (perfil.aberto !== false) + "|" +
+      !!perfil.catalogoAtivo + "|" + estado.aberta + "|" +
+      estado.manualAteMillis + "|" + estado.horariosFuncionamento.join(",");
+    if (chave === sincronizacaoHorarioTentada) return;
+    sincronizacaoHorarioTentada = chave;
+    sincronizandoHorario = true;
+    var campos = { aberto: estado.aberta, catalogoAtivo: true,
+      updatedAtMillis: Date.now() };
+    var camposEspelho = Object.assign({}, campos, camposHorarioDe(perfil));
+    gravarPrivadoEEspelho(campos, camposEspelho).then(function () {
+      aplicarCamposPerfil(campos);
+      atualizarHorarioContaDom();
+    }).catch(function () {
+      /* regras antigas/sem rede: o catálogo já decide pelo horário
+         do espelho; tenta de novo só na próxima divergência. */
+    }).then(function () { sincronizandoHorario = false; });
   }
   function botaoLojaAbertaHtml() {
     var p = perfil || {};
     var aberta = lojaAberta();
+    var estado = estadoHorarioAtual();
     var divergente = (p.aberto !== false) !== !!p.catalogoAtivo;
     var detalhe;
-    if (aberta && !podeOperar()) {
+    if (estado.automatico) {
+      detalhe = detalheHorarioEfetivo(estado) + " Clique para " +
+        (aberta ? "fechar" : "abrir") +
+        " manualmente até a próxima virada do horário.";
+      if (aberta && !podeOperar()) {
+        detalhe += " Plano " + planoLabel().toLowerCase() +
+          ": o catálogo continua pausado até renovar.";
+      }
+    } else if (aberta && !podeOperar()) {
       detalhe = "Plano " + planoLabel().toLowerCase() +
         ": o catálogo continua pausado até renovar. Clique para fechar a loja.";
     } else if (aberta) {
@@ -1036,13 +1466,17 @@ window.CATALOGO_CONFIG = {
     }
     // Pílula pequena só com o estado (v1.16); o detalhe vira dica (title).
     return '<button class="btn btn-loja ' + (aberta ? "btn-verde" : "btn-vermelho") +
-      '" id="btn-loja-aberta" title="' + esc(detalhe) + '">' +
+      '\" id="btn-loja-aberta" title="' + esc(detalhe) + '">' +
       (aberta ? "● Loja aberta" : "○ Loja fechada") + "</button>";
   }
   function ligarBotaoLojaAberta() {
     var b = $("btn-loja-aberta");
     if (!b) return;
     b.onclick = function () {
+      if (estadoHorarioAtual().automatico) {
+        alternarLojaManualHorario(b);
+        return;
+      }
       if (lojaAberta()) {
         var aviso = "Fechar a loja e o catálogo?\n\nO catálogo para de receber " +
           "pedidos novos na hora. Os pedidos já feitos continuam aqui para você concluir.";
@@ -1061,6 +1495,56 @@ window.CATALOGO_CONFIG = {
       }
     };
   }
+  // Pílula com o automático ligado: o clique inverte o estado
+  // efetivo como override manual até a próxima virada (sem virada
+  // em 8 dias, por 7 dias), sincronizando aberto=override e
+  // catalogoAtivo ligado no privado e no espelho.
+  function alternarLojaManualHorario(botao) {
+    var estado = estadoHorarioAtual();
+    var abrir = !estado.aberta;
+    if (abrir && !texto(perfil && perfil.slug)) {
+      alert("Falta o endereço do catálogo: defina o endereço do catálogo " +
+        "na aba Conta (ex.: minha-loja) e salve para abrir a loja.");
+      return;
+    }
+    var ate = ateOverrideManualHorario(estado.horariosFuncionamento, Date.now());
+    var ateTexto = rotuloAteHorario(ate);
+    if (!abrir) {
+      var aviso = "Fechar a loja manualmente?\n\nEla fica fechada " +
+        "manualmente até " + ateTexto + " e depois volta ao horário " +
+        "automático. O catálogo continua visível, mostrando \"Loja " +
+        "fechada\" e a próxima abertura, sem receber pedidos novos. " +
+        "Os pedidos já feitos continuam aqui para você concluir.";
+      if (!podeOperar()) {
+        aviso += "\n\nPlano " + planoLabel().toLowerCase() +
+          ": o catálogo já está pausado até renovar, independente deste botão.";
+      }
+      if (!confirm(aviso)) return;
+    }
+    if (botao) {
+      botao.disabled = true;
+      botao.textContent = abrir ? "Abrindo a loja..." : "Fechando a loja...";
+    }
+    var campos = {
+      horarioManualAberto: abrir, horarioManualAteMillis: ate,
+      aberto: abrir, catalogoAtivo: true, updatedAtMillis: Date.now()
+    };
+    gravarPrivadoEEspelho(campos).then(function (resultado) {
+      aplicarCamposPerfil(campos);
+      toast(resultado === "sem-espelho"
+        ? "Loja " + (abrir ? "aberta" : "fechada") + " manualmente até " +
+          ateTexto + ", mas o catálogo ainda aguarda sincronização do administrador."
+        : abrir
+          ? "Loja aberta manualmente até " + ateTexto +
+            "; depois volta ao horário automático."
+          : "Loja fechada manualmente até " + ateTexto +
+            "; depois volta ao horário automático.");
+      render();
+    }).catch(function (e) {
+      alert(erroAmigavel(e));
+      render();
+    });
+  }
   function alternarLojaAberta(abrir, botao) {
     if (abrir && !texto(perfil && perfil.slug)) {
       alert("Falta o endereço do catálogo: defina o endereço do catálogo " +
@@ -1070,39 +1554,9 @@ window.CATALOGO_CONFIG = {
     if (botao) { botao.disabled = true; botao.textContent = abrir ? "Abrindo a loja..." : "Fechando a loja..."; }
     var campos = { aberto: abrir, catalogoAtivo: abrir, updatedAtMillis: Date.now() };
     // Grava só os dois campos no documento privado e no espelho público
-    // (PATCH parcial: não mexe em nome, aparência nem plano).
-    updateDoc("estabelecimentos", session.uid, campos).then(function () {
-      return getDoc("catalogos", session.uid);
-    }).then(function (espelhoExistente) {
-      if (espelhoExistente) {
-        return updateDoc("catalogos", session.uid, campos).then(function () { return "ok"; });
-      }
-      // Espelho ainda não existe: mesma regra do app — só cria para loja
-      // sem plano ou em teste; ativa/suspensa/vencida sem espelho aguarda
-      // sincronização do administrador (criar sem plano liberaria o catálogo).
-      var estado = planoEstado();
-      if (estado === "sem_plano" || estado === "trial") {
-        var p = perfil || {};
-        var espelho = {
-          nome: texto(p.nome), descricao: texto(p.descricao), endereco: texto(p.endereco),
-          telefone: texto(p.telefone), slug: texto(p.slug), aberto: abrir,
-          pixChave: texto(p.pixChave), catalogoAtivo: abrir,
-          fotoPerfil: texto(p.fotoPerfil), temaCatalogo: texto(p.temaCatalogo),
-          estiloCatalogo: texto(p.estiloCatalogo), corCatalogo: texto(p.corCatalogo),
-          tipoLoja: tipoLojaDe(p), segmento: segmentoDe(p),
-          modosAtendimento: modosDe(p),
-          ownerUid: session.uid, updatedAtMillis: Date.now()
-        };
-        if (texto(p.planoStatus)) espelho.planoStatus = texto(p.planoStatus);
-        if (num(p.planoVencimentoMillis)) espelho.planoVencimentoMillis = num(p.planoVencimentoMillis);
-        if (num(p.trialFimMillis)) espelho.trialFimMillis = num(p.trialFimMillis);
-        return updateDoc("catalogos", session.uid, espelho).then(function () { return "ok"; });
-      }
-      return "sem-espelho";
-    }).then(function (resultado) {
-      perfil = perfil || {};
-      perfil.aberto = abrir;
-      perfil.catalogoAtivo = abrir;
+    // (PATCH parcial: não mexe em nome, aparência, horário nem plano).
+    gravarPrivadoEEspelho(campos).then(function (resultado) {
+      aplicarCamposPerfil(campos);
       toast(resultado === "sem-espelho"
         ? "Loja " + (abrir ? "aberta" : "fechada") +
           ", mas o catálogo ainda aguarda sincronização do administrador."
@@ -1279,6 +1733,12 @@ window.CATALOGO_CONFIG = {
         // guiado abre logo após o cadastro (pulável).
         tipoLoja: "", segmento: "", modosAtendimento: "ambos",
         questionarioPerfilVisto: false,
+        // Horário de funcionamento: nasce desligado, sem dias
+        // cadastrados (o lojista liga na Conta quando quiser).
+        horarioAutomatico: false,
+        horariosFuncionamento: [-1, -1, -1, -1, -1, -1, -1, -1,
+          -1, -1, -1, -1, -1, -1],
+        horarioManualAberto: false, horarioManualAteMillis: 0,
         codigoPareamento: codigo, ownerUid: s.uid, createdAtMillis: now,
         planoStatus: "trial", planoNome: "Teste grátis", planoPreco: 0, planoDesconto: 0,
         planoInicioMillis: now, planoVencimentoMillis: trialFim, trialFimMillis: trialFim
@@ -1299,6 +1759,12 @@ window.CATALOGO_CONFIG = {
         delete perfilNovo.tipoLoja; delete perfilNovo.segmento;
         delete perfilNovo.modosAtendimento;
         delete perfilNovo.questionarioPerfilVisto;
+        // Idem os campos de horário: nascem quando o lojista salvar
+        // o horário na Conta, já com as regras novas.
+        delete perfilNovo.horarioAutomatico;
+        delete perfilNovo.horariosFuncionamento;
+        delete perfilNovo.horarioManualAberto;
+        delete perfilNovo.horarioManualAteMillis;
         return createDoc("estabelecimentos", s.uid, perfilNovo).catch(function (e2) {
           if (!semPermissao(e2)) throw e2;
           trialFim = now + 7 * DIA;
@@ -1381,6 +1847,8 @@ window.CATALOGO_CONFIG = {
       ingredientes = r[9].sort(ordenar);
       if (perfil && !perfil.codigoPareamento) perfil.codigoPareamento = session.codigoPareamento;
       backfillEmailCadastro(false); // loja antiga: registra o e-mail p/ o Admin
+      sincronizarAbertoEfetivo(); // horário automático: aberto=efetivo
+      if (formAberto) atualizarHorarioContaDom(); // status sem re-renderizar
       // Aceite automático: alerta para pedido do catálogo recém-chegado
       // (já "aceito", ou "novo" de catálogo antigo), uma vez só.
       var novos = comandas.filter(function (c) {
@@ -2884,28 +3352,11 @@ window.CATALOGO_CONFIG = {
         return updateDoc("catalogos", session.uid, publico);
       }
       // Espelho inexistente só é criado para loja sem plano/em teste
-      // (não liberar catálogo de loja ativa/suspensa por engano).
+      // (não liberar catálogo de loja ativa/suspensa por engano);
+      // o completo já leva perfil, horário e plano espelhado.
       var estadoPlano = planoEstado();
       if (estadoPlano !== "sem_plano" && estadoPlano !== "trial") return null;
-      var p = perfil || {};
-      var espelho = {
-        nome: texto(p.nome), descricao: texto(p.descricao),
-        endereco: texto(p.endereco), telefone: texto(p.telefone),
-        slug: texto(p.slug), aberto: p.aberto !== false,
-        pixChave: texto(p.pixChave), catalogoAtivo: !!p.catalogoAtivo,
-        fotoPerfil: texto(p.fotoPerfil), temaCatalogo: texto(p.temaCatalogo),
-        estiloCatalogo: texto(p.estiloCatalogo),
-        corCatalogo: texto(p.corCatalogo),
-        tipoLoja: tipoLojaDe(p), segmento: segmentoDe(p),
-        modosAtendimento: modosDe(p),
-        ownerUid: session.uid, updatedAtMillis: Date.now()
-      };
-      if (texto(p.planoStatus)) espelho.planoStatus = texto(p.planoStatus);
-      if (num(p.planoVencimentoMillis)) {
-        espelho.planoVencimentoMillis = num(p.planoVencimentoMillis);
-      }
-      if (num(p.trialFimMillis)) espelho.trialFimMillis = num(p.trialFimMillis);
-      return updateDoc("catalogos", session.uid, espelho);
+      return updateDoc("catalogos", session.uid, espelhoCompletoLoja(publico));
     }).then(function () {
       toast("Perfil da loja salvo: " + tipoLojaLabel() +
         (segmento ? " • " + segmento : "") + " • " + modosLabel() +
@@ -3265,6 +3716,212 @@ window.CATALOGO_CONFIG = {
       (perfil.slug ? " (catálogo: " + linkCatalogo(perfil.slug) + ")" : "") + ".";
     window.open("https://wa.me/" + numero + "?text=" + encodeURIComponent(msg), "_blank", "noopener");
   }
+  /* ---------------- horário de funcionamento (Conta) ----------------
+     Seção própria, com salvar próprio (privado + espelho): toggle do
+     automático, 7 linhas dia/fechado/abre/fecha, status efetivo e
+     botão para voltar ao automático quando há override manual.
+     Salvar o horário limpa o override; desligar o automático também
+     limpa, mantendo a loja como está agora (aberta/fechada). */
+  function horarioStatusHtml() {
+    var estado = estadoHorarioAtual();
+    if (!estado.automatico) {
+      return "<p>Agora: <strong>" + (lojaAberta() ? "Aberta" : "Fechada") +
+        "</strong> — horário automático desligado; vale o botão da " +
+        "aba Pedidos.</p>";
+    }
+    return "<p><strong>" + esc(detalheHorarioEfetivo(estado)) + "</strong></p>" +
+      (estado.overrideAtivo
+        ? '<button class="btn" type="button" id="h-voltar-automatico">' +
+          "Voltar ao horário automático</button>"
+        : "");
+  }
+  function horarioContaHtml() {
+    var campos = camposHorarioDe(perfil || {});
+    var linhas = HORARIO_DIAS_LABEL.map(function (dia, i) {
+      var abre = campos.horariosFuncionamento[i * 2];
+      var fecha = campos.horariosFuncionamento[i * 2 + 1];
+      var fechado = abre < 0;
+      return '<div class="horario-linha">' +
+        '<span class="horario-dia">' + esc(dia) + "</span>" +
+        '<label class="check horario-fechado">' +
+        '<input type="checkbox" id="h-fechado-' + i + '"' +
+        (fechado ? " checked" : "") + "> Fechado</label>" +
+        '<label class="horario-campo">Abre ' +
+        '<input type="time" id="h-abre-' + i + '" value="' +
+        formatarMinutosHorario(fechado ? 540 : abre) + '"' +
+        (fechado ? " disabled" : "") + "></label>" +
+        '<label class="horario-campo">Fecha ' +
+        '<input type="time" id="h-fecha-' + i + '" value="' +
+        formatarMinutosHorario(fechado ? 1080 : fecha) + '"' +
+        (fechado ? " disabled" : "") + "></label></div>";
+    }).join("");
+    return '<section class="card" id="secao-horario">' +
+      "<h3>Horário de funcionamento</h3>" +
+      '<div id="h-status">' + horarioStatusHtml() + "</div>" +
+      '<label class="check"><input type="checkbox" id="h-automatico"' +
+      (campos.horarioAutomatico ? " checked" : "") +
+      "> Abrir e fechar automaticamente pelo horário</label>" +
+      '<p class="muted small">Com o automático ligado, a loja abre e ' +
+      "fecha sozinha nos horários abaixo (horário de Brasília). O botão " +
+      "da aba Pedidos continua valendo na hora: ele abre/fecha " +
+      "manualmente só até a próxima virada do horário. Fecha menor que " +
+      "abre vira a meia-noite (ex.: abre 18:00, fecha 02:00).</p>" +
+      linhas +
+      '<button class="btn btn-primario btn-bloco" type="button" ' +
+      'id="h-salvar" style="margin-top:.8rem">Salvar horário</button>' +
+      "</section>";
+  }
+  function ligarBotaoVoltarAutomatico() {
+    var b = $("h-voltar-automatico");
+    if (b) b.onclick = function () { voltarAoHorarioAutomatico(b); };
+  }
+  function ligarHorarioConta() {
+    if (!$("secao-horario")) return;
+    HORARIO_DIAS_LABEL.forEach(function (dia, i) {
+      var fechado = $("h-fechado-" + i);
+      if (!fechado) return;
+      fechado.onchange = function () {
+        $("h-abre-" + i).disabled = fechado.checked;
+        $("h-fecha-" + i).disabled = fechado.checked;
+      };
+    });
+    $("h-salvar").onclick = function () { salvarHorarioConta($("h-salvar")); };
+    ligarBotaoVoltarAutomatico();
+  }
+  // Atualiza só o status da seção (e o checkbox "loja aberta" dos
+  // Dados) sem re-renderizar a Conta: o que o lojista já digitou nos
+  // outros campos não se perde ao salvar o horário/voltar ao automático.
+  function atualizarHorarioContaDom(forcarCheckbox) {
+    var status = $("h-status");
+    if (status) {
+      status.innerHTML = horarioStatusHtml();
+      ligarBotaoVoltarAutomatico();
+    }
+    var chk = $("c-loja-aberta");
+    if (chk) {
+      var estado = estadoHorarioAtual();
+      // Sem forçar, só mexe no checkbox com o automático ligado:
+      // no polling, não desfaz o que o lojista acabou de marcar
+      // nos Dados ainda sem salvar.
+      if (forcarCheckbox || estado.automatico) {
+        chk.checked = lojaAberta();
+        chk.disabled = estado.automatico;
+        var nota = $("c-loja-aberta-nota");
+        if (nota) nota.textContent = textoNotaLojaAbertaConta(estado);
+      }
+    }
+  }
+  function textoNotaLojaAbertaConta(estado) {
+    estado = estado || estadoHorarioAtual();
+    return estado.automatico
+      ? "Horário automático ligado: quem abre e fecha é o horário de " +
+        "funcionamento acima (o botão da aba Pedidos abre/fecha " +
+        "manualmente até a próxima virada)."
+      : "Um botão só abre e fecha a loja e o catálogo juntos. " +
+        "Aqui vale ao salvar as configurações; no topo da aba Pedidos, " +
+        "o botão abre e fecha na hora.";
+  }
+  function minutosDoInputHorario(valor) {
+    var m = /^(\d{1,2}):(\d{2})/.exec(texto(valor));
+    if (!m) return null;
+    var minutos = parseInt(m[1], 10) * 60 + parseInt(m[2], 10);
+    return minutos >= 0 && minutos <= 1439 ? minutos : null;
+  }
+  // Lê as 7 linhas: {horarios:[14 inteiros]} ou {erro:"..."}.
+  // Fecha antes de abre = depois da meia-noite (+1440); iguais = erro.
+  function lerHorariosConta() {
+    var horarios = [];
+    for (var i = 0; i < 7; i++) {
+      var dia = HORARIO_DIAS_LABEL[i];
+      if ($("h-fechado-" + i).checked) { horarios.push(-1, -1); continue; }
+      var abre = minutosDoInputHorario($("h-abre-" + i).value);
+      var fecha = minutosDoInputHorario($("h-fecha-" + i).value);
+      if (abre === null || fecha === null) {
+        return { erro: "Informe o abre e o fecha de " + dia +
+          ", ou marque Fechado nesse dia." };
+      }
+      if (fecha === abre) {
+        return { erro: dia + ": abre e fecha iguais (" +
+          formatarMinutosHorario(abre) + ") não vale. Para fechar depois " +
+          "da meia-noite, coloque por exemplo abre 18:00 e fecha 02:00." };
+      }
+      horarios.push(abre, fecha < abre ? fecha + 1440 : fecha);
+    }
+    return { horarios: horarios };
+  }
+  function salvarHorarioConta(botao) {
+    var leitura = lerHorariosConta();
+    if (leitura.erro) return alert(leitura.erro);
+    var automaticoNovo = $("h-automatico").checked;
+    var estadoAntes = estadoHorarioAtual();
+    // Salvar o horário limpa o override manual. Ligado: aberto segue
+    // o horário novo e o catálogo fica visível. Desligando: mantém a
+    // loja como está agora. Continuando desligado: não mexe em
+    // aberto/catalogoAtivo, só cadastra os horários.
+    var aberto, catalogoAtivo;
+    if (automaticoNovo) {
+      aberto = abertoPorHorarios(leitura.horarios, Date.now());
+      catalogoAtivo = true;
+    } else if (estadoAntes.automatico) {
+      aberto = estadoAntes.aberta;
+      catalogoAtivo = true;
+    } else {
+      aberto = !perfil || perfil.aberto !== false;
+      catalogoAtivo = !!(perfil && perfil.catalogoAtivo);
+    }
+    var campos = {
+      horarioAutomatico: automaticoNovo,
+      horariosFuncionamento: leitura.horarios,
+      horarioManualAberto: false, horarioManualAteMillis: 0,
+      aberto: aberto, catalogoAtivo: catalogoAtivo,
+      updatedAtMillis: Date.now()
+    };
+    if (botao) { botao.disabled = true; botao.textContent = "Salvando horário..."; }
+    gravarPrivadoEEspelho(campos).then(function (resultado) {
+      aplicarCamposPerfil(campos);
+      sincronizacaoHorarioTentada = "";
+      atualizarHorarioContaDom(true);
+      var msg = automaticoNovo
+        ? "Horário salvo. Loja " + (aberto ? "aberta" : "fechada") +
+          " agora pelo horário automático."
+        : estadoAntes.automatico
+          ? "Horário automático desligado. Loja continua " +
+            (aberto ? "aberta" : "fechada") + "."
+          : "Horários salvos (automático desligado).";
+      toast(resultado === "sem-espelho"
+        ? msg + " O catálogo ainda aguarda sincronização do administrador."
+        : msg);
+    }).catch(function (e) {
+      alert("Não foi possível salvar o horário: " + erroAmigavel(e));
+    }).then(function () {
+      if (botao && document.body.contains(botao)) {
+        botao.disabled = false;
+        botao.textContent = "Salvar horário";
+      }
+    });
+  }
+  function voltarAoHorarioAutomatico(botao) {
+    var estado = estadoHorarioAtual();
+    if (!estado.automatico || !estado.overrideAtivo) return;
+    var campos = {
+      horarioManualAberto: false, horarioManualAteMillis: 0,
+      aberto: estado.abertaPorHorario, catalogoAtivo: true,
+      updatedAtMillis: Date.now()
+    };
+    if (botao) { botao.disabled = true; botao.textContent = "Voltando..."; }
+    gravarPrivadoEEspelho(campos).then(function (resultado) {
+      aplicarCamposPerfil(campos);
+      sincronizacaoHorarioTentada = "";
+      atualizarHorarioContaDom(true);
+      toast("Voltou ao horário automático: loja " +
+        (campos.aberto ? "aberta" : "fechada") + " agora." +
+        (resultado === "sem-espelho"
+          ? " O catálogo ainda aguarda sincronização do administrador." : ""));
+    }).catch(function (e) {
+      alert(erroAmigavel(e));
+      atualizarHorarioContaDom();
+    });
+  }
   function renderConta() {
     formAberto = true;
     var p = perfil || {};
@@ -3304,6 +3961,7 @@ window.CATALOGO_CONFIG = {
         : '<p class="muted">Nenhum plano de renovação disponível no momento.</p>') +
       '<button class="btn btn-bloco" id="btn-suporte" style="margin-top:1rem">Falar com suporte / ADM</button></section>' +
       perfilLojaHtml() +
+      horarioContaHtml() +
       '<form id="form-conta" class="card"><h3>Dados da loja</h3><div class="grid-2"><div>' +
       campo("Nome da loja *", '<input id="c-nome" required value="' + esc(p.nome || "") + '">') +
       campo("Descrição", '<textarea id="c-descricao">' + esc(p.descricao || "") + "</textarea>") +
@@ -3318,10 +3976,12 @@ window.CATALOGO_CONFIG = {
         '<a class="btn fix" style="text-decoration:none;text-align:center" target="_blank" rel="noopener" href="' +
         esc(linkCatalogo(p.slug)) + '">Abrir catálogo</a></div>' : "") +
       campo("Chave Pix (para o cliente pagar o pedido)", '<input id="c-pix" value="' + esc(p.pixChave || "") + '">') +
-      '<label class="check"><input type="checkbox" id="c-loja-aberta"' + (lojaAberta() ? " checked" : "") +
+      '<label class="check"><input type="checkbox" id="c-loja-aberta"' +
+      (lojaAberta() ? " checked" : "") +
+      (estadoHorarioAtual().automatico ? " disabled" : "") +
       "> Loja aberta e catálogo ativo</label>" +
-      '<p class="muted small">Um botão só abre e fecha a loja e o catálogo juntos. ' +
-      "Aqui vale ao salvar as configurações; no topo da aba Pedidos, o botão abre e fecha na hora.</p>" +
+      '<p class="muted small" id="c-loja-aberta-nota">' +
+      esc(textoNotaLojaAbertaConta()) + "</p>" +
       "</div></div>" +
       "<h3 style=\"margin-top:1.4rem\">Aparência do catálogo</h3>" +
       '<p class="muted">Deixe o catálogo com a cara da sua loja. Vale ao salvar.</p>' +
@@ -3346,6 +4006,7 @@ window.CATALOGO_CONFIG = {
         '<p class="muted small">Toque numa cor pronta ou escolha uma cor personalizada no quadrado.</p>') +
       '<button class="btn btn-primario btn-bloco" type="submit">Salvar configurações</button></form>';
     ligarCampoFoto("c-foto", foto, 512, 90 * 1024);
+    ligarHorarioConta();
     $("btn-suporte").onclick = abrirSuporte;
     $("btn-questionario").onclick = function () { abrirQuestionario(true); };
     var copiar = $("copiar-link");
@@ -3392,10 +4053,21 @@ window.CATALOGO_CONFIG = {
     if ($("c-loja-aberta").checked && !slug) {
       return Promise.reject(new Error("Falta o endereço do catálogo: para abrir a loja e ativar o catálogo, defina o endereço (ex.: minha-loja) para gerar o link dos clientes."));
     }
+    // Horário de funcionamento: salvar a Conta preserva os campos
+    // (lidos do perfil atual, que o polling/salvar horário mantém
+    // fresco — o "anterior" da tela pode estar velho). Com o
+    // automático ligado, o checkbox fica desligado e quem manda é
+    // o efetivo: aberto sincronizado e catálogo visível.
+    var fonteHorario = perfil || anterior;
+    var estadoHorario = estadoHorarioLoja(fonteHorario);
+    var abertoConta = estadoHorario.automatico
+      ? estadoHorario.aberta : $("c-loja-aberta").checked;
+    var catalogoConta = estadoHorario.automatico
+      ? true : $("c-loja-aberta").checked;
     var dados = {
       nome: nome, descricao: texto($("c-descricao").value), endereco: texto($("c-endereco").value),
-      telefone: whatsappLoja, slug: slug, aberto: $("c-loja-aberta").checked,
-      pixChave: texto($("c-pix").value), catalogoAtivo: $("c-loja-aberta").checked,
+      telefone: whatsappLoja, slug: slug, aberto: abertoConta,
+      pixChave: texto($("c-pix").value), catalogoAtivo: catalogoConta,
       fotoPerfil: fotoPerfil, temaCatalogo: aparencia.tema,
       estiloCatalogo: aparencia.estilo, corCatalogo: aparencia.cor,
       // Perfil da loja (público): salvar a Conta não apaga o que o
@@ -3404,6 +4076,9 @@ window.CATALOGO_CONFIG = {
       tipoLoja: tipoLojaDe(anterior), segmento: segmentoDe(anterior),
       modosAtendimento: modosDe(anterior)
     };
+    if (temCamposHorario(fonteHorario)) {
+      Object.assign(dados, camposHorarioDe(fonteHorario));
+    }
     var checarSlug = slug && slug !== texto(anterior.slug)
       ? getDoc("slugs", slug).then(function (existente) {
           if (existente && existente.estabelecimentoId !== session.uid) {
@@ -3661,8 +4336,13 @@ window.CATALOGO_CONFIG = {
           '<br><span class="link-box small">' + esc(linkCatalogo(loja.slug)) + "</span>"
           : '<span class="muted">Ainda não definido</span>') +
       linhaInfo("Loja / catálogo",
-        (loja.aberto !== false ? "Aberta" : "Fechada") + " • catálogo " +
-        (loja.catalogoAtivo ? "ativo" : "desativado")) +
+        (loja.horarioAutomatico === true
+          ? (estadoHorarioLoja(loja).aberta ? "Aberta" : "Fechada") +
+            " pelo horário automático" +
+            (estadoHorarioLoja(loja).overrideAtivo ? " (manual até " +
+              rotuloAteHorario(estadoHorarioLoja(loja).manualAteMillis) + ")" : "")
+          : (loja.aberto !== false ? "Aberta" : "Fechada")) +
+        " • catálogo " + (loja.catalogoAtivo ? "ativo" : "desativado")) +
       linhaInfo("Plano", "<strong>" + esc(planoLabel(loja)) + "</strong>" +
         (texto(loja.planoNome) ? " — " + esc(loja.planoNome) : "") +
         (num(loja.planoPreco) ? " — " + brl(num(loja.planoPreco)) : "")) +
@@ -3774,10 +4454,24 @@ window.CATALOGO_CONFIG = {
         '<input id="ed-slug" readonly value="' + esc(loja.slug || "") + '">' +
         '<p class="muted small">O endereço do catálogo não muda por aqui, ' +
         "para o link dos clientes continuar o mesmo.</p>") +
+      // Automático ligado: aberto/catalogoAtivo são do horário
+      // (efetivo + catálogo visível); não editar por aqui para não
+      // dessincronizar a loja do cliente.
       '<label class="check"><input type="checkbox" id="ed-aberto"' +
-      (loja.aberto !== false ? " checked" : "") + "> Loja aberta</label>" +
+      ((loja.horarioAutomatico === true
+        ? estadoHorarioLoja(loja).aberta : loja.aberto !== false)
+        ? " checked" : "") +
+      (loja.horarioAutomatico === true ? " disabled" : "") +
+      "> Loja aberta</label>" +
       '<label class="check"><input type="checkbox" id="ed-catalogo"' +
-      (loja.catalogoAtivo ? " checked" : "") + "> Catálogo ativo</label>" +
+      ((loja.horarioAutomatico === true || loja.catalogoAtivo)
+        ? " checked" : "") +
+      (loja.horarioAutomatico === true ? " disabled" : "") +
+      "> Catálogo ativo</label>" +
+      (loja.horarioAutomatico === true
+        ? '<p class="muted small">Horário automático ligado nesta loja: ' +
+          "quem abre e fecha é o horário de funcionamento dela.</p>"
+        : "") +
       '<div class="row" style="margin-top:.8rem">' +
       '<button class="btn" type="button" id="ed-voltar">Voltar às informações</button>' +
       '<button class="btn btn-primario" type="submit" id="ed-salvar">Salvar dados da loja</button>' +

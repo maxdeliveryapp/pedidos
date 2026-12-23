@@ -131,7 +131,7 @@ body {
   margin-bottom: 1rem;
   font-weight: 600;
 }
-.aviso-fechado { background: var(--erro-soft); color: var(--erro); }
+.aviso-fechado { background: var(--erro-soft); color: var(--erro); white-space: pre-line; }
 
 /* ---------- busca e categorias ---------- */
 .busca-wrap { margin-bottom: .7rem; }
@@ -960,8 +960,16 @@ window.CATALOGO_CONFIG = {
    'produtos' nunca personaliza, mesmo com ids antigos no produto.
    Aba "Meu pedido": referência do pedido salvo no localStorage por
    loja/slug (demo com chave própria), para fechar/reabrir e ver o status.
+   Horário de funcionamento: horarioAutomatico/horariosFuncionamento/
+   horarioManualAberto/horarioManualAteMillis no espelho público
+   decidem se a loja está aberta agora (ver HORARIO-LOGIC); fechada,
+   o cardápio continua visível, com banner e próxima abertura, e o
+   pedido fica bloqueado. A página recheca a cada 30s para virar
+   sozinha na abertura/fechamento, sem mexer em carrinho/Meu pedido.
    Modo demonstração: config.js com placeholder OU ?demo=1 na URL
-   (?demo=1&plano=vencido pré-visualiza a tela de loja indisponível). */
+   (?demo=1&plano=vencido pré-visualiza a tela de loja indisponível;
+   ?demo=1&horario=fechada pré-visualiza a loja fechada pelo horário,
+   com a próxima abertura; a demo normal continua aberta). */
 (function () {
   "use strict";
 
@@ -1081,6 +1089,8 @@ window.CATALOGO_CONFIG = {
   /* ---------------- estado ---------------- */
   var loja = null;          // {id, nome, descricao, endereco, telefone, slug, aberto, pixChave, catalogoAtivo,
                             //  tipoLoja, segmento, modosAtendimento,
+                            //  horarioAutomatico, horariosFuncionamento,
+                            //  horarioManualAberto, horarioManualAteMillis,
                             //  planoStatus, planoVencimentoMillis, trialFimMillis} (plano: uso interno, nunca exibido)
   var produtos = [];        // {id, nome, descricao, preco, categoria, fotoUrl, ordem, ingredientesIds, extrasIds}
   var ingredientes = [];    // {id, nome, precoAdicional, disponivel, ordem} (coleção ingredientes)
@@ -1444,6 +1454,261 @@ window.CATALOGO_CONFIG = {
     textoItemPedido: textoItemPedido
   };
   /* PERSONALIZACAO-LOGIC:END */
+
+  /* ============================================================
+     HORARIO-LOGIC:START
+     Horário de funcionamento (lógica pura, sem DOM/rede, extraível
+     para teste em Node; mesma regra no catálogo, no painel e no app):
+       horarioAutomatico: boolean (padrão false)
+       horariosFuncionamento: 14 inteiros, pares abre/fecha em
+         minutos de segunda a domingo; -1,-1 = fechado no dia;
+         abre 0..1439, fecha 1..2879; fecha acima de 1440 vira a
+         meia-noite (18:00–02:00 = [1080, 1560]).
+       horarioManualAberto: boolean; horarioManualAteMillis:
+         número (0 = sem override manual).
+     Estado efetivo: automático desligado = campo "aberto"; ligado
+     com override ativo = horarioManualAberto; senão o horário de
+     America/Sao_Paulo (Intl, com fallback UTC-3 fixo), contando o
+     intervalo de hoje e o transbordo do intervalo de ontem.
+     ============================================================ */
+  var HORARIO_DIAS = ["segunda", "terça", "quarta", "quinta", "sexta",
+    "sábado", "domingo"];
+  var HORARIO_DIAS_LABEL = ["Segunda-feira", "Terça-feira", "Quarta-feira",
+    "Quinta-feira", "Sexta-feira", "Sábado", "Domingo"];
+  var HORARIO_DIA_MS = 86400000;
+  var fmtHorarioSP = null;
+  var fmtHorarioSPTentado = false;
+
+  function horarioInteiro(v) {
+    var n = typeof v === "number" ? v
+      : (typeof v === "string" && v.trim() !== "" ? parseFloat(v) : NaN);
+    return isFinite(n) ? Math.floor(n) : NaN;
+  }
+  // Par inválido (fora das faixas, fecha <= abre ou só um -1) vira
+  // dia fechado: dado estranho nunca abre a loja por engano.
+  function normalizarHorariosFuncionamento(valor) {
+    var out = [];
+    for (var i = 0; i < 7; i++) {
+      var abre = Array.isArray(valor) ? horarioInteiro(valor[i * 2]) : NaN;
+      var fecha = Array.isArray(valor) ? horarioInteiro(valor[i * 2 + 1]) : NaN;
+      if (abre >= 0 && abre <= 1439 && fecha >= 1 && fecha <= 2879 &&
+          fecha > abre) {
+        out.push(abre, fecha);
+      } else {
+        out.push(-1, -1);
+      }
+    }
+    return out;
+  }
+  function formatarMinutosHorario(minutos) {
+    var m = ((Math.floor(minutos) % 1440) + 1440) % 1440;
+    var h = Math.floor(m / 60), mm = m % 60;
+    return (h < 10 ? "0" : "") + h + ":" + (mm < 10 ? "0" : "") + mm;
+  }
+  // Data/hora de parede em America/Sao_Paulo para um instante:
+  // diaSemana 0=segunda..6=domingo, minutos do dia e o epoch da
+  // meia-noite desse dia (para montar viradas/próxima abertura).
+  function partesHorarioSaoPaulo(agora) {
+    agora = isFinite(agora) ? agora : Date.now();
+    try {
+      if (!fmtHorarioSPTentado) {
+        fmtHorarioSPTentado = true;
+        fmtHorarioSP = new Intl.DateTimeFormat("en-US", {
+          timeZone: "America/Sao_Paulo", weekday: "short",
+          day: "2-digit", month: "2-digit",
+          hour: "2-digit", minute: "2-digit", second: "2-digit",
+          hourCycle: "h23"
+        });
+      }
+      if (fmtHorarioSP) {
+        var partes = {};
+        fmtHorarioSP.formatToParts(new Date(agora)).forEach(function (p) {
+          partes[p.type] = p.value;
+        });
+        var dias = { Mon: 0, Tue: 1, Wed: 2, Thu: 3, Fri: 4, Sat: 5, Sun: 6 };
+        var diaSemana = dias[partes.weekday];
+        var hora = parseInt(partes.hour, 10) % 24;
+        var minuto = parseInt(partes.minute, 10);
+        var segundo = parseInt(partes.second, 10);
+        if (diaSemana != null && isFinite(hora) && isFinite(minuto) &&
+            isFinite(segundo)) {
+          var msDoDia = (((hora * 60 + minuto) * 60) + segundo) * 1000 +
+            (((agora % 1000) + 1000) % 1000);
+          return {
+            diaSemana: diaSemana, minutos: hora * 60 + minuto,
+            diaMes: parseInt(partes.day, 10),
+            mes: parseInt(partes.month, 10),
+            meiaNoiteMillis: agora - msDoDia
+          };
+        }
+      }
+    } catch (e) { /* sem Intl/fuso: cai no UTC-3 fixo abaixo */ }
+    var deslocado = new Date(agora - 3 * 3600000);
+    var msDoDiaUtc = (((deslocado.getUTCHours() * 60 +
+      deslocado.getUTCMinutes()) * 60) + deslocado.getUTCSeconds()) * 1000 +
+      deslocado.getUTCMilliseconds();
+    return {
+      diaSemana: (deslocado.getUTCDay() + 6) % 7,
+      minutos: deslocado.getUTCHours() * 60 + deslocado.getUTCMinutes(),
+      diaMes: deslocado.getUTCDate(), mes: deslocado.getUTCMonth() + 1,
+      meiaNoiteMillis: agora - msDoDiaUtc
+    };
+  }
+  // Aberta pelo horário cadastrado neste instante (sem override)?
+  // Intervalo de hoje + transbordo do de ontem (fecha > 1440).
+  function abertoPorHorarios(horarios, agora) {
+    horarios = normalizarHorariosFuncionamento(horarios);
+    var partes = partesHorarioSaoPaulo(agora);
+    var abreHoje = horarios[partes.diaSemana * 2];
+    var fechaHoje = horarios[partes.diaSemana * 2 + 1];
+    if (abreHoje >= 0 && partes.minutos >= abreHoje &&
+        partes.minutos < fechaHoje) return true;
+    var ontem = (partes.diaSemana + 6) % 7;
+    var fechaOntem = horarios[ontem * 2 + 1];
+    return fechaOntem > 1440 && partes.minutos < fechaOntem - 1440;
+  }
+  function camposHorarioDe(p) {
+    p = p || {};
+    var ate = horarioInteiro(p.horarioManualAteMillis);
+    return {
+      horarioAutomatico: p.horarioAutomatico === true,
+      horariosFuncionamento:
+        normalizarHorariosFuncionamento(p.horariosFuncionamento),
+      horarioManualAberto: p.horarioManualAberto === true,
+      horarioManualAteMillis: isFinite(ate) && ate > 0 ? ate : 0
+    };
+  }
+  function temCamposHorario(p) {
+    return !!p && ("horarioAutomatico" in p ||
+      "horariosFuncionamento" in p || "horarioManualAberto" in p ||
+      "horarioManualAteMillis" in p);
+  }
+  function estadoHorarioLoja(p, agora) {
+    agora = isFinite(agora) ? agora : Date.now();
+    var campos = camposHorarioDe(p);
+    var porHorario = abertoPorHorarios(campos.horariosFuncionamento, agora);
+    var overrideAtivo = campos.horarioAutomatico &&
+      campos.horarioManualAteMillis > agora;
+    var aberta = !campos.horarioAutomatico
+      ? (!p || p.aberto !== false)
+      : overrideAtivo ? campos.horarioManualAberto : porHorario;
+    return {
+      automatico: campos.horarioAutomatico, aberta: aberta,
+      abertaPorHorario: porHorario, overrideAtivo: overrideAtivo,
+      manualAberto: campos.horarioManualAberto,
+      manualAteMillis: campos.horarioManualAteMillis,
+      horariosFuncionamento: campos.horariosFuncionamento
+    };
+  }
+  // Próxima virada do horário cadastrado (aberta<->fechada) em até
+  // 8 dias; 0 se não houver (ex.: semana toda fechada/aberta).
+  // Fronteira que não muda o estado (intervalos sobrepostos) não
+  // conta como virada.
+  function proximaViradaHorario(horarios, agora) {
+    horarios = normalizarHorariosFuncionamento(horarios);
+    agora = isFinite(agora) ? agora : Date.now();
+    var atual = abertoPorHorarios(horarios, agora);
+    var limite = agora + 8 * HORARIO_DIA_MS;
+    var partes = partesHorarioSaoPaulo(agora);
+    var candidatos = [];
+    for (var offset = -1; offset <= 8; offset++) {
+      var dia = ((partes.diaSemana + offset) % 7 + 7) % 7;
+      var abre = horarios[dia * 2], fecha = horarios[dia * 2 + 1];
+      if (abre < 0) continue;
+      var base = partes.meiaNoiteMillis + offset * HORARIO_DIA_MS;
+      [base + abre * 60000, base + fecha * 60000].forEach(function (t) {
+        if (t > agora && t <= limite) candidatos.push(t);
+      });
+    }
+    candidatos.sort(function (a, b) { return a - b; });
+    for (var i = 0; i < candidatos.length; i++) {
+      if (abertoPorHorarios(horarios, candidatos[i]) !== atual) {
+        return candidatos[i];
+      }
+    }
+    return 0;
+  }
+  // Override manual vale até a próxima virada; sem virada em
+  // 8 dias, vale por 7 dias.
+  function ateOverrideManualHorario(horarios, agora) {
+    agora = isFinite(agora) ? agora : Date.now();
+    return proximaViradaHorario(horarios, agora) ||
+      agora + 7 * HORARIO_DIA_MS;
+  }
+  // Próxima abertura efetiva (só com automático ligado e loja
+  // fechada agora): próximo início de intervalo ou o fim do
+  // override manual fechado, o que abrir a loja primeiro.
+  function proximaAberturaHorario(p, agora) {
+    agora = isFinite(agora) ? agora : Date.now();
+    var estado = estadoHorarioLoja(p, agora);
+    if (!estado.automatico || estado.aberta) return null;
+    var limite = Math.max(agora + 8 * HORARIO_DIA_MS,
+      estado.overrideAtivo ? estado.manualAteMillis + 8 * HORARIO_DIA_MS : 0);
+    var partes = partesHorarioSaoPaulo(agora);
+    var candidatos = [];
+    if (estado.overrideAtivo) candidatos.push(estado.manualAteMillis);
+    var maxOffset = Math.min(400,
+      Math.ceil((limite - partes.meiaNoiteMillis) / HORARIO_DIA_MS) + 1);
+    for (var offset = 0; offset <= maxOffset; offset++) {
+      var dia = (partes.diaSemana + offset) % 7;
+      var abre = estado.horariosFuncionamento[dia * 2];
+      if (abre < 0) continue;
+      var t = partes.meiaNoiteMillis + offset * HORARIO_DIA_MS + abre * 60000;
+      if (t > agora && t <= limite) candidatos.push(t);
+    }
+    candidatos.sort(function (a, b) { return a - b; });
+    for (var i = 0; i < candidatos.length; i++) {
+      if (estadoHorarioLoja(p, candidatos[i]).aberta) {
+        var pc = partesHorarioSaoPaulo(candidatos[i]);
+        return {
+          millis: candidatos[i],
+          diaOffset: Math.round(
+            (pc.meiaNoiteMillis - partes.meiaNoiteMillis) / HORARIO_DIA_MS),
+          diaSemana: pc.diaSemana, minutos: pc.minutos,
+          diaMes: pc.diaMes, mes: pc.mes
+        };
+      }
+    }
+    return null;
+  }
+  function textoProximaAberturaHorario(p, agora) {
+    var prox = proximaAberturaHorario(p, agora);
+    if (!prox) return "";
+    var hora = formatarMinutosHorario(prox.minutos);
+    if (prox.diaOffset === 0) return "Abre hoje às " + hora;
+    if (prox.diaOffset === 1) return "Abre amanhã às " + hora;
+    var texto = "Abre " + HORARIO_DIAS[prox.diaSemana];
+    if (prox.diaOffset > 6) {
+      texto += " (" + (prox.diaMes < 10 ? "0" : "") + prox.diaMes + "/" +
+        (prox.mes < 10 ? "0" : "") + prox.mes + ")";
+    }
+    return texto + " às " + hora;
+  }
+  // "11:00–22:00" / "18:00–02:00" do dia de hoje; "" se fechado hoje.
+  function horarioHojeTexto(horarios, agora) {
+    horarios = normalizarHorariosFuncionamento(horarios);
+    var dia = partesHorarioSaoPaulo(agora).diaSemana;
+    var abre = horarios[dia * 2], fecha = horarios[dia * 2 + 1];
+    if (abre < 0) return "";
+    return formatarMinutosHorario(abre) + "–" + formatarMinutosHorario(fecha);
+  }
+  var HorarioLogic = {
+    dias: HORARIO_DIAS, diasLabel: HORARIO_DIAS_LABEL,
+    normalizarHorariosFuncionamento: normalizarHorariosFuncionamento,
+    formatarMinutosHorario: formatarMinutosHorario,
+    partesHorarioSaoPaulo: partesHorarioSaoPaulo,
+    abertoPorHorarios: abertoPorHorarios,
+    camposHorarioDe: camposHorarioDe,
+    temCamposHorario: temCamposHorario,
+    estadoHorarioLoja: estadoHorarioLoja,
+    proximaViradaHorario: proximaViradaHorario,
+    ateOverrideManualHorario: ateOverrideManualHorario,
+    proximaAberturaHorario: proximaAberturaHorario,
+    textoProximaAberturaHorario: textoProximaAberturaHorario,
+    horarioHojeTexto: horarioHojeTexto
+  };
+  /* HORARIO-LOGIC:END */
+
 
   /* ---------------- "Meu pedido" (persistência local) ----------------
      Só pedidos feitos neste navegador e nesta loja (chave por slug;
@@ -1830,16 +2095,36 @@ window.CATALOGO_CONFIG = {
       tipoLoja: "alimentacao",
       segmento: "Lanches e pizzas",
       modosAtendimento: "ambos",
+      // Horários cadastrados (seg–qui 11–22, sex–sáb 11–23:30,
+      // domingo fechado), mas o automático nasce desligado: a demo
+      // normal continua aberta a qualquer hora do dia.
+      horarioAutomatico: false,
+      horariosFuncionamento: [660, 1320, 660, 1320, 660, 1320, 660, 1320,
+        660, 1410, 660, 1410, -1, -1],
+      horarioManualAberto: false,
+      horarioManualAteMillis: 0,
       planoStatus: "",
       planoVencimentoMillis: 0,
       trialFimMillis: 0
     };
     // Pré-visualizações internas: ?demo=1&plano=vencido (indisponível),
     // &modo=entrega|retirada (atendimento único), &tipo=produtos
-    // (sem personalização, mesmo com ingredientes cadastrados).
+    // (sem personalização, mesmo com ingredientes cadastrados) e
+    // &horario=fechada (fechada pelo horário, com próxima abertura).
     if (params.get("plano") === "vencido") {
       loja.planoStatus = "suspenso";
       loja.planoVencimentoMillis = Date.now() - 1000;
+    }
+    if (params.get("horario") === "fechada") {
+      // Liga o automático e fecha manualmente até a próxima virada:
+      // fechada em qualquer hora em que a pré-visualização abrir,
+      // sempre com uma próxima abertura para mostrar no banner.
+      loja.horarioAutomatico = true;
+      loja.horarioManualAberto = false;
+      loja.horarioManualAteMillis =
+        ateOverrideManualHorario(loja.horariosFuncionamento, Date.now());
+      loja.aberto = false;
+      loja.catalogoAtivo = true;
     }
     if (params.get("modo")) {
       loja.modosAtendimento = normalizarModosAtendimento(params.get("modo"));
@@ -2205,6 +2490,50 @@ window.CATALOGO_CONFIG = {
     );
   }
 
+  /* Loja aberta AGORA (estado efetivo do horário): automático
+     desligado = campo "aberto" de sempre; ligado = horário
+     cadastrado ou override manual vigente. É isto (e não só
+     loja.aberto) que bloqueia pedido/botão/checkout. Plano
+     indisponível continua sendo outra coisa (mostrarLojaIndisponivel). */
+  function lojaAbertaAgora(agora) {
+    if (!loja) return false;
+    return estadoHorarioLoja(loja, agora).aberta;
+  }
+  // Banner da loja fechada: próxima abertura e horário de hoje
+  // quando o automático está ligado; sem automático, texto de sempre.
+  function textoLojaFechada(agora) {
+    var estado = estadoHorarioLoja(loja, agora);
+    var linhas = ["Loja fechada"];
+    if (estado.automatico) {
+      var proxima = textoProximaAberturaHorario(loja, agora);
+      if (estado.overrideAtivo && !estado.manualAberto) {
+        linhas.push("Fechada manualmente — volta no próximo horário." +
+          (proxima ? " " + proxima + "." : ""));
+      } else if (proxima) {
+        linhas.push(proxima + ".");
+      }
+      var hoje = horarioHojeTexto(estado.horariosFuncionamento, agora);
+      if (hoje) linhas.push("Horário de hoje: " + hoje + ".");
+    }
+    linhas.push("Você pode ver o cardápio, mas os pedidos estão pausados. " +
+      "Volte mais tarde!");
+    return linhas.join("\n");
+  }
+  // Rechecagem periódica (30s): na virada do horário o banner, a
+  // pílula e o botão do carrinho viram sozinhos. Só redesenha o
+  // cabeçalho/barra quando algo muda — carrinho, checkout e
+  // "Meu pedido" não são tocados.
+  var ultimoEstadoHorarioCatalogo = "";
+  function conferirHorarioLoja() {
+    if (!loja || !planoPermitePedidos()) return;
+    var chave = lojaAbertaAgora() + "|" + textoLojaFechada();
+    if (chave === ultimoEstadoHorarioCatalogo) return;
+    ultimoEstadoHorarioCatalogo = chave;
+    aplicarCabecalho();
+    atualizarBarraCarrinho();
+  }
+  setInterval(conferirHorarioLoja, 30000);
+
   function aplicarCabecalho() {
     aplicarAparencia();
     $("loja-nome").textContent = loja.nome || "Catálogo";
@@ -2218,7 +2547,7 @@ window.CATALOGO_CONFIG = {
     if (!planoPermitePedidos()) {
       pill.textContent = "Indisponível";
       pill.className = "status-pill fechado";
-    } else if (loja.aberto === false) {
+    } else if (!lojaAbertaAgora()) {
       pill.textContent = "Fechado agora";
       pill.className = "status-pill fechado";
     } else {
@@ -2230,13 +2559,13 @@ window.CATALOGO_CONFIG = {
       aviso.hidden = false;
       aviso.textContent = "Esta loja está temporariamente indisponível. " +
         "Tente novamente mais tarde.";
-    } else if (loja.aberto === false) {
+    } else if (!lojaAbertaAgora()) {
       aviso.hidden = false;
-      aviso.textContent = "A loja está fechada no momento. Você pode ver o cardápio, " +
-        "mas os pedidos estão pausados. Volte mais tarde!";
+      aviso.textContent = textoLojaFechada();
     } else {
       aviso.hidden = true;
     }
+    ultimoEstadoHorarioCatalogo = lojaAbertaAgora() + "|" + textoLojaFechada();
     var modoLoja = normalizarModosAtendimento(loja.modosAtendimento);
     $("rodape-texto").textContent = !(loja.nome && planoPermitePedidos())
       ? "Peça pelo catálogo online e receba em casa."
@@ -2629,7 +2958,7 @@ window.CATALOGO_CONFIG = {
     $("cart-bar-qtd").textContent = qtd === 1 ? "1 item" : qtd + " itens";
     $("cart-bar-total").textContent = brl(subtotalCarrinho());
     var btn = $("btn-finalizar");
-    if (loja && loja.aberto === false) {
+    if (loja && !lojaAbertaAgora()) {
       btn.disabled = true;
       btn.textContent = "Loja fechada no momento";
     } else {
@@ -2942,7 +3271,11 @@ window.CATALOGO_CONFIG = {
 
     if (totalItens() === 0) erros.push("Seu carrinho está vazio. Volte ao cardápio e adicione algum item.");
     if (!planoPermitePedidos()) erros.push("Esta loja está temporariamente indisponível. Tente novamente mais tarde.");
-    if (loja.aberto === false) erros.push("A loja está fechada no momento e não está aceitando pedidos.");
+    if (!lojaAbertaAgora()) {
+      var proximaAbertura = textoProximaAberturaHorario(loja);
+      erros.push("A loja está fechada no momento e não está aceitando pedidos." +
+        (proximaAbertura ? " " + proximaAbertura + "." : ""));
+    }
 
     var nome = texto($("f-nome").value);
     marcar("f-nome", nome.length < 2);
@@ -3433,7 +3766,7 @@ window.CATALOGO_CONFIG = {
     $("busca").addEventListener("input", renderizarProdutos);
     $("btn-finalizar").addEventListener("click", function () {
       if (loja && !planoPermitePedidos()) { mostrarLojaIndisponivel(); return; }
-      if (loja && loja.aberto === false) return;
+      if (loja && !lojaAbertaAgora()) return;
       mostrarErroCheckout("");
       renderizarCheckout();
       aplicarModosAtendimento();
@@ -3482,6 +3815,7 @@ window.CATALOGO_CONFIG = {
     document.addEventListener("visibilitychange", function () {
       // Voltou para a página com a aba aberta: atualiza na hora.
       // Escondida, o tick do polling simplesmente não busca nada.
+      if (!document.hidden) conferirHorarioLoja();
       if (!document.hidden && viewAtual === "view-meu-pedido" && !DEMO) {
         atualizarStatusMeusPedidos();
       }
@@ -3601,6 +3935,14 @@ window.CATALOGO_CONFIG = {
           tipoLoja: normalizarTipoLoja(catalogo.tipoLoja),
           segmento: texto(catalogo.segmento).slice(0, 60),
           modosAtendimento: normalizarModosAtendimento(catalogo.modosAtendimento),
+          // Horário de funcionamento: ausente em loja antiga =
+          // automático desligado (vale o campo "aberto" de sempre).
+          horarioAutomatico: catalogo.horarioAutomatico === true,
+          horariosFuncionamento:
+            normalizarHorariosFuncionamento(catalogo.horariosFuncionamento),
+          horarioManualAberto: catalogo.horarioManualAberto === true,
+          horarioManualAteMillis: Math.max(0,
+            Math.floor(num(catalogo.horarioManualAteMillis, 0))),
           planoStatus: texto(catalogo.planoStatus),
           planoVencimentoMillis: num(catalogo.planoVencimentoMillis, 0),
           trialFimMillis: num(catalogo.trialFimMillis, 0)
@@ -3640,6 +3982,7 @@ window.CATALOGO_CONFIG = {
   window.__catalogoEsc = esc;
   window.__meuPedidoLogic = MeuPedidoLogic;
   window.__personalizacaoLogic = PersonalizacaoLogic;
+  window.__horarioLogic = HorarioLogic;
 
   if (document.readyState === "loading") {
     document.addEventListener("DOMContentLoaded", iniciar);
