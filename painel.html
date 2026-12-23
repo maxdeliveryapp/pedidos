@@ -163,6 +163,12 @@ td,th{padding:.45rem .3rem;border-bottom:1px solid #223145;text-align:left;verti
 .wa-icone:hover{filter:brightness(1.12)}
 .wa-icone-off{background:var(--card2);opacity:.55}
 
+/* esqueci a senha (login) e botão pequeno de informações (Admin) */
+.btn-link{border:0;background:transparent;color:var(--teal);font-weight:800;padding:.4rem .6rem;text-decoration:underline}
+.btn-link:hover{filter:brightness(1.2)}
+.btn-info-loja{flex:0 0 auto;border:0;border-radius:999px;background:var(--card2);color:var(--text);font-weight:800;font-size:.88rem;padding:.45rem .8rem;min-height:38px}
+.btn-info-loja:hover{filter:brightness(1.15)}
+
 </style>
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Crect width='100' height='100' rx='22' fill='%2300c2a8'/%3E%3Ctext x='50' y='68' font-size='54' text-anchor='middle' fill='%230b0f14' font-family='sans-serif' font-weight='bold'%3EM%3C/text%3E%3C/svg%3E">
 </head>
@@ -199,7 +205,12 @@ window.CATALOGO_CONFIG = {
    regras do Firestore). A sessão fica no localStorage deste navegador.
    Demonstração: abrir com ?demo=1 usa dados fictícios locais (sem rede,
    sem salvar sessão) para testar pedidos, impressão, comanda manual e
-   o Admin (inclusive excluir loja fictícia). */
+   o Admin (inclusive excluir loja fictícia).
+   E-mail da loja: campo privado emailCadastro em estabelecimentos
+   (nunca no espelho público catalogos), para o Admin ver e poder
+   enviar o link de senha nova. Senha nunca é visível nem guardada
+   aqui: o Firebase guarda só o hash; esqueci-a-senha e o envio pelo
+   Admin usam o link oficial do Firebase (sendOobCode). */
 (function () {
   "use strict";
 
@@ -222,6 +233,8 @@ window.CATALOGO_CONFIG = {
   var view = "pedidos", filtroPedidos = "aceitos", detalheId = null, chatMotoboyId = null;
   var buscaPedidos = "";
   var formAberto = false;  // formulário na tela: polling não re-renderiza
+  var backfillEmailTentado = ""; // uid|email já tentado nesta sessão
+  var adminInfoLojaId = null;    // loja aberta em Admin → Informações
   var primeiraCarga = true, alertados = carregarAlertados();
   var pollTimer = null, pagamentoTimer = null, audioCtx = null, somAte = 0;
 
@@ -407,6 +420,8 @@ window.CATALOGO_CONFIG = {
       return Object.assign({
         nome: nome, descricao: "Loja fictícia da demonstração.",
         endereco: "Rua Exemplo, 100 — Centro", telefone: "(11) 90000-0000",
+        // emailCadastro é privado: o espelho abaixo apaga o campo.
+        emailCadastro: slug + "@exemplo.com",
         slug: slug, aberto: true, pixChave: "demonstracao@exemplo.com",
         catalogoAtivo: true, fotoPerfil: "", temaCatalogo: "",
         estiloCatalogo: "", corCatalogo: "", codigoPareamento: "COD-" + id,
@@ -418,12 +433,14 @@ window.CATALOGO_CONFIG = {
       delete e.codigoPareamento; delete e.planoNome;
       delete e.planoPreco; delete e.planoDesconto;
       delete e.planoInicioMillis; delete e.createdAtMillis;
+      delete e.emailCadastro; // privado: nunca no catálogo público
       return e;
     }
     var db = { users: {}, estabelecimentos: {}, catalogos: {}, slugs: {},
       codigos: {}, motoboys: {}, produtos: {}, bairros: {}, comandas: {},
       mensagens: {}, planos: {}, config: {}, admins: {}, pagamentos: {} };
     var minha = loja("demo-loja", "Loja Demonstração", "loja-demonstracao", {
+      emailCadastro: "demonstracao@exemplo.com",
       codigoPareamento: "DEMO12", planoStatus: "trial", planoNome: "Teste grátis",
       planoPreco: 0, planoDesconto: 10, planoInicioMillis: now - 5 * DIA,
       planoVencimentoMillis: now + 25 * DIA, trialFimMillis: now + 25 * DIA });
@@ -444,7 +461,9 @@ window.CATALOGO_CONFIG = {
         planoStatus: "suspenso", planoNome: "Mensal", planoPreco: 49.9,
         planoInicioMillis: now - 10 * DIA,
         planoVencimentoMillis: now + 20 * DIA, trialFimMillis: 0 }),
-      loja("demo-loja-sem-plano", "Loja Antiga Exemplo (sem plano)", "loja-antiga-exemplo", {}),
+      // Loja antiga: ainda sem emailCadastro (mostra o aviso no Admin).
+      loja("demo-loja-sem-plano", "Loja Antiga Exemplo (sem plano)", "loja-antiga-exemplo",
+        { emailCadastro: "" }),
       loja("demo-loja-liberada", "Doceria Exemplo (liberada)", "doceria-exemplo", {
         planoStatus: "ativo", planoNome: "Liberado", planoPreco: 0,
         planoInicioMillis: now - 10 * DIA, planoVencimentoMillis: 0, trialFimMillis: 0 })
@@ -482,7 +501,14 @@ window.CATALOGO_CONFIG = {
       planoNome: "Mensal", valor: 49.9, dias: 30, status: "aprovado",
       createdAtMillis: now - DIA, updatedAtMillis: now - DIA };
     db.motoboys["demo-motoboy-alvo"] = { estabelecimentoId: alvo,
-      nome: "Motoboy da loja fictícia", vinculado: true, online: false };
+      nome: "Motoboy da loja fictícia", telefone: "(11) 90000-0010",
+      email: "motoboy.teste@exemplo.com", vinculado: true, online: false };
+    // Motoboys de outra loja fictícia, para Admin → Informações.
+    db.motoboys["demo-motoboy-ativa-1"] = { estabelecimentoId: "demo-loja-ativa",
+      nome: "Motoboy Exemplo Um", telefone: "(11) 90000-0011",
+      email: "motoboy.um@exemplo.com", vinculado: true, online: true };
+    db.motoboys["demo-motoboy-ativa-2"] = { estabelecimentoId: "demo-loja-ativa",
+      nome: "Motoboy Exemplo Dois", vinculado: true, online: false };
     // Dados da própria loja da demonstração.
     db.motoboys["demo-motoboy"] = { estabelecimentoId: "demo-loja",
       nome: "Motoboy Demonstração", telefone: "(11) 90000-0001",
@@ -681,6 +707,60 @@ window.CATALOGO_CONFIG = {
         nome: "", codigoPareamento: ""
       };
     });
+  }
+
+  /* ---------------- senha nova por e-mail (Firebase) ----------------
+     A senha nunca fica visível nem guardada (o Firebase guarda só o
+     hash). Quem esqueceu recebe um link oficial do Firebase
+     (sendOobCode PASSWORD_RESET) e cria a senha nova na página do
+     Firebase. Na tela de login a resposta é sempre neutra, para não
+     revelar se o e-mail tem conta. */
+  var MSG_RECUPERACAO_NEUTRA = "Se o e-mail estiver cadastrado, enviamos um link " +
+    "para criar uma senha nova. Confira a caixa de entrada e o spam.";
+  function emailValido(email) {
+    return /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(texto(email));
+  }
+  function payloadRecuperacaoSenha(email) {
+    return { requestType: "PASSWORD_RESET", email: texto(email) };
+  }
+  // Classifica o erro do sendOobCode sem revelar se a conta existe:
+  // EMAIL_NOT_FOUND/USER_DISABLED viram a mesma mensagem neutra do
+  // sucesso; só formato inválido, excesso de tentativas e rede avisam.
+  function resultadoRecuperacaoSenha(e) {
+    var msg = (e && e.message) || "";
+    if (/EMAIL_NOT_FOUND|USER_DISABLED/.test(msg)) return "neutra";
+    if (/INVALID_EMAIL/.test(msg)) return "email-invalido";
+    if (/TOO_MANY_ATTEMPTS/.test(msg)) return "muitas-tentativas";
+    if (/Failed to fetch|NetworkError/i.test(msg)) return "sem-conexao";
+    return "erro";
+  }
+  function enviarLinkNovaSenha(email) {
+    if (DEMO) return Promise.resolve({ demonstracao: true }); // nenhum e-mail real
+    return httpJson("POST",
+      "https://identitytoolkit.googleapis.com/v1/accounts:sendOobCode" +
+        "?key=" + encodeURIComponent(CONFIG.apiKey),
+      payloadRecuperacaoSenha(email));
+  }
+  // Backfill do emailCadastro da própria loja: loja antiga (ou e-mail
+  // corrigido pelo Admin) passa a mostrar o e-mail de login no Admin.
+  // Só a própria loja, só o e-mail da sessão, e sem bloquear o uso se
+  // as regras antigas recusarem (tenta de novo ao salvar a Conta).
+  function backfillEmailCadastro(forcar) {
+    if (!session || !perfil || !emailValido(session.email)) return;
+    // Só com o perfil da própria loja carregado (nunca cria documento
+    // parcial se o cadastro estiver incompleto).
+    if (perfil.ownerUid && perfil.ownerUid !== session.uid) return;
+    if (!perfil.ownerUid && !perfil.nome) return;
+    var email = texto(session.email);
+    if (texto(perfil.emailCadastro) === email) return;
+    var chave = session.uid + "|" + email;
+    if (!forcar && backfillEmailTentado === chave) return;
+    backfillEmailTentado = chave;
+    updateDoc("estabelecimentos", session.uid,
+      { emailCadastro: email, updatedAtMillis: Date.now() }
+    ).then(function () {
+      if (perfil) perfil.emailCadastro = email;
+    }).catch(function () { /* regras antigas: segue sem bloquear */ });
   }
 
   /* ---------------- plano ---------------- */
@@ -945,11 +1025,18 @@ window.CATALOGO_CONFIG = {
       '<button class="btn btn-primario btn-bloco" type="submit" id="a-enviar">' +
         (cadastro ? "Criar conta (30 dias de teste grátis)" : "Entrar") + "</button>" +
       "</form>" +
+      (cadastro ? "" :
+        '<p style="text-align:center;margin:.8rem 0 0">' +
+        '<button type="button" class="btn-link" id="a-esqueci">Esqueci a senha</button></p>') +
       '<p class="muted small">Mesmo e-mail e senha do aplicativo do estabelecimento. ' +
       "A sessão fica salva neste navegador; saia da conta em computadores compartilhados.</p>" +
       "</div></div></div>";
     $("tab-entrar").onclick = function () { renderAuth("entrar"); };
     $("tab-cadastro").onclick = function () { renderAuth("cadastro"); };
+    var esqueci = $("a-esqueci");
+    if (esqueci) esqueci.onclick = function () {
+      renderRecuperarSenha(texto($("a-email").value));
+    };
     $("form-auth").onsubmit = function (ev) {
       ev.preventDefault();
       var email = $("a-email").value, senha = $("a-senha").value;
@@ -963,6 +1050,57 @@ window.CATALOGO_CONFIG = {
   }
   function campo(rotulo, inputHtml) {
     return '<div class="campo"><label>' + esc(rotulo) + "</label>" + inputHtml + "</div>";
+  }
+  // Esqueci a senha: pede o e-mail (pré-preenchido com o digitado no
+  // login) e envia o link oficial do Firebase. A resposta é sempre a
+  // mensagem neutra, exista a conta ou não.
+  function renderRecuperarSenha(email, aviso) {
+    formAberto = true;
+    $("app").innerHTML =
+      '<div class="auth-wrap"><div class="auth">' +
+      '<div class="brand"><div class="brand-logo">M</div><div>' +
+      "<h1>Painel do Estabelecimento</h1><p>Max Delivery — pedidos, catálogo e motoboys</p></div></div>" +
+      '<div class="card"><h3>Esqueci a senha</h3>' +
+      (aviso ? '<div class="' + (aviso.erro ? "erro" : "aviso") + '">' +
+        esc(aviso.texto) + "</div>" : "") +
+      '<form id="form-recuperar">' +
+      campo("E-mail da loja *",
+        '<input id="r-email" type="email" required autocomplete="email" value="' +
+        esc(email || "") + '">') +
+      '<p class="muted small">Enviamos um link para esse e-mail; o link abre a ' +
+      "página do Firebase para criar uma senha nova.</p>" +
+      '<button class="btn btn-primario btn-bloco" type="submit" id="r-enviar">' +
+      "Enviar link para criar senha nova</button></form>" +
+      '<button class="btn btn-bloco" id="r-voltar" style="margin-top:.6rem">' +
+      "Voltar para entrar</button>" +
+      "</div></div></div>";
+    $("r-voltar").onclick = function () { renderAuth("entrar"); };
+    $("form-recuperar").onsubmit = function (ev) {
+      ev.preventDefault();
+      var digitado = texto($("r-email").value);
+      if (!emailValido(digitado)) {
+        return renderRecuperarSenha(digitado, { erro: true,
+          texto: "Confira o e-mail: o formato parece inválido (ex.: nome@exemplo.com)." });
+      }
+      $("r-enviar").disabled = true;
+      $("r-enviar").textContent = "Enviando...";
+      enviarLinkNovaSenha(digitado).then(function () {
+        renderRecuperarSenha(digitado, { texto: MSG_RECUPERACAO_NEUTRA });
+      }).catch(function (e) {
+        var resultado = resultadoRecuperacaoSenha(e);
+        if (resultado === "neutra") {
+          return renderRecuperarSenha(digitado, { texto: MSG_RECUPERACAO_NEUTRA });
+        }
+        var textoErro = resultado === "email-invalido"
+          ? "Confira o e-mail: o formato parece inválido (ex.: nome@exemplo.com)."
+          : resultado === "muitas-tentativas"
+            ? "Muitas tentativas. Aguarde um pouco e tente de novo."
+            : resultado === "sem-conexao"
+              ? "Sem conexão com o servidor. Confira a internet e tente de novo."
+              : "Não foi possível enviar agora. Confira a internet e tente de novo.";
+        renderRecuperarSenha(digitado, { erro: true, texto: textoErro });
+      });
+    };
   }
   function entrar(email, senha) {
     return auth("signInWithPassword", email, senha).then(function (s) {
@@ -996,26 +1134,40 @@ window.CATALOGO_CONFIG = {
       var trialFim = now + TRIAL_DIAS * DIA;
       var perfilNovo = {
         nome: nome, descricao: "", endereco: endereco, telefone: telefone, slug: "",
+        // Privado: e-mail de login para o Admin ver/enviar link de
+        // senha nova. Nunca vai ao espelho público (apagado abaixo).
+        emailCadastro: texto(s.email),
         aberto: true, pixChave: "", catalogoAtivo: false, fotoPerfil: "",
         temaCatalogo: "", estiloCatalogo: "", corCatalogo: "",
         codigoPareamento: codigo, ownerUid: s.uid, createdAtMillis: now,
         planoStatus: "trial", planoNome: "Teste grátis", planoPreco: 0, planoDesconto: 0,
         planoInicioMillis: now, planoVencimentoMillis: trialFim, trialFimMillis: trialFim
       };
-      // Transição segura: regras antigas (v1.7, teste até 8 dias) recusam
-      // os 30 dias; nesse caso refaz com 7 dias para não quebrar o cadastro.
+      // Transição segura: regras antigas recusam o campo novo
+      // emailCadastro e/ou os 30 dias de teste (v1.7, até 8 dias).
+      // Nesse caso refaz sem o campo (o backfill preenche depois que
+      // as regras novas forem publicadas) e, se ainda recusar, com
+      // 7 dias — o cadastro nunca fica quebrado.
+      function semPermissao(e) {
+        return /PERMISSION_DENIED|insufficient permissions/i.test((e && e.message) || "");
+      }
       return createDoc("estabelecimentos", s.uid, perfilNovo).catch(function (e) {
-        if (!/PERMISSION_DENIED|insufficient permissions/i.test((e && e.message) || "")) throw e;
-        trialFim = now + 7 * DIA;
-        perfilNovo.planoVencimentoMillis = trialFim;
-        perfilNovo.trialFimMillis = trialFim;
-        return createDoc("estabelecimentos", s.uid, perfilNovo);
+        if (!semPermissao(e)) throw e;
+        delete perfilNovo.emailCadastro;
+        return createDoc("estabelecimentos", s.uid, perfilNovo).catch(function (e2) {
+          if (!semPermissao(e2)) throw e2;
+          trialFim = now + 7 * DIA;
+          perfilNovo.planoVencimentoMillis = trialFim;
+          perfilNovo.trialFimMillis = trialFim;
+          return createDoc("estabelecimentos", s.uid, perfilNovo);
+        });
       }).then(function () {
         var espelho = Object.assign({}, perfilNovo);
         delete espelho.codigoPareamento; delete espelho.planoNome;
         delete espelho.planoPreco; delete espelho.planoDesconto;
         delete espelho.planoInicioMillis;
         delete espelho.createdAtMillis;
+        delete espelho.emailCadastro; // privado: nunca no público
         espelho.updatedAtMillis = now;
         return updateDoc("catalogos", s.uid, espelho).catch(function () {});
       }).then(function () {
@@ -1074,6 +1226,7 @@ window.CATALOGO_CONFIG = {
       isAdmin = !!r[7];
       mensagens = r[8].sort(function (a, b) { return num(a.createdAtMillis) - num(b.createdAtMillis); });
       if (perfil && !perfil.codigoPareamento) perfil.codigoPareamento = session.codigoPareamento;
+      backfillEmailCadastro(false); // loja antiga: registra o e-mail p/ o Admin
       // Aceite automático: alerta para pedido do catálogo recém-chegado
       // (já "aceito", ou "novo" de catálogo antigo), uma vez só.
       var novos = comandas.filter(function (c) {
@@ -2612,6 +2765,7 @@ window.CATALOGO_CONFIG = {
         ownerUid: session.uid,
         updatedAtMillis: Date.now()
       });
+      delete espelho.emailCadastro; // privado: nunca no público
       return updateDoc("catalogos", session.uid, espelho);
     }).then(function () {
       var slugAntigo = texto(anterior.slug);
@@ -2624,6 +2778,9 @@ window.CATALOGO_CONFIG = {
     }).then(function () {
       toast("Configurações salvas.");
       formAberto = false;
+      // Registra o e-mail de login p/ o Admin (separado do salvar:
+      // se as regras antigas recusarem, o salvar acima já valeu).
+      backfillEmailCadastro(true);
       return atualizar(false);
     });
   }
@@ -2720,7 +2877,9 @@ window.CATALOGO_CONFIG = {
         var liberado = planoLiberadoLigado(l);
         var venc = liberado ? 0 : (num(l.planoVencimentoMillis) || num(l.trialFimMillis));
         return '<article class="card"><div class="loja-topo"><strong>' +
-          esc(l.nome || "Loja") + "</strong>" + iconeWhatsAppLoja(l) + "</div>" +
+          esc(l.nome || "Loja") + "</strong>" + iconeWhatsAppLoja(l) +
+          '<button type="button" class="btn-info-loja" data-admin="informacoes" data-loja="' +
+          esc(l.id) + '" title="Ver informações desta loja">ℹ Informações</button></div>' +
           '<p class="muted small">' + esc(l.telefone || "Telefone não cadastrado") + "</p>" +
           "<p><strong>" + esc(planoLabel(l)) + "</strong>" +
           (liberado ? "<br>Sem vencimento e sem cobrança mensal."
@@ -2784,6 +2943,271 @@ window.CATALOGO_CONFIG = {
         adminAcao(b.getAttribute("data-admin"), loja);
       };
     });
+  }
+  /* Informações da loja e edição pelo cliente (Admin).
+     emailCadastro é privado (só estabelecimentos, nunca catalogos) e
+     o slug é somente leitura aqui. Salvar usa PATCH parcial
+     (updateMask via updateDoc), só campos de perfil seguros — nunca
+     sobrescreve o documento inteiro da loja alheia nem mexe em plano
+     ou código de pareamento. Precisa das regras v2.2 publicadas para
+     editar outra loja; sem elas, falha com permissão e nada apaga. */
+  function camposEdicaoLojaAdmin(dados, agora) {
+    var publico = {
+      nome: texto(dados.nome), descricao: texto(dados.descricao),
+      endereco: texto(dados.endereco), telefone: texto(dados.telefone),
+      pixChave: texto(dados.pixChave), aberto: !!dados.aberto,
+      catalogoAtivo: !!dados.catalogoAtivo, updatedAtMillis: agora
+    };
+    var privado = Object.assign({}, publico,
+      { emailCadastro: texto(dados.emailCadastro) });
+    return { privado: privado, publico: publico };
+  }
+  function abrirInformacoesLoja(loja) {
+    if (!loja) return;
+    formAberto = true; adminInfoLojaId = loja.id;
+    renderAdminInformacoes(loja, null, "");
+    queryEquals("motoboys", "estabelecimentoId", loja.id, 100)
+      .then(function (lista) {
+        if (adminInfoLojaId !== loja.id || view !== "admin") return;
+        renderAdminInformacoes(loja, lista.filter(function (m) {
+          return m.vinculado !== false;
+        }), "");
+      }).catch(function (e) {
+        if (adminInfoLojaId !== loja.id || view !== "admin") return;
+        renderAdminInformacoes(loja, [],
+          "Não foi possível carregar os motoboys desta loja. " + erroAmigavel(e));
+      });
+  }
+  function linhaInfo(rotulo, valorHtml) {
+    return "<tr><td class=\"muted\" style=\"white-space:nowrap\">" + esc(rotulo) +
+      "</td><td style=\"overflow-wrap:anywhere\">" + valorHtml + "</td></tr>";
+  }
+  function renderAdminInformacoes(loja, motoboysLoja, erroMotoboys) {
+    formAberto = true;
+    var email = texto(loja.emailCadastro);
+    var liberado = planoLiberadoLigado(loja);
+    var venc = liberado ? 0 :
+      (num(loja.planoVencimentoMillis) || num(loja.trialFimMillis));
+    var desconto = planoDesconto(loja);
+    $("main").innerHTML =
+      titulo("Informações — " + (loja.nome || "loja"),
+        "Cadastro, plano e motoboys desta loja.") +
+      '<button class="btn" id="info-voltar" style="margin-bottom:1rem">← Voltar ao Admin</button>' +
+      '<section class="card"><table>' +
+      linhaInfo("Nome", "<strong>" + esc(loja.nome || "Loja") + "</strong>") +
+      linhaInfo("E-mail cadastrado", email ? esc(email)
+        : '<span class="muted">ainda não registrado — aparece quando a loja ' +
+          "entrar no app/painel atualizado</span>") +
+      linhaInfo("Telefone / WhatsApp",
+        esc(texto(loja.telefone) || "Não cadastrado")) +
+      linhaInfo("Endereço do catálogo (slug)",
+        loja.slug ? esc(loja.slug) +
+          '<br><span class="link-box small">' + esc(linkCatalogo(loja.slug)) + "</span>"
+          : '<span class="muted">Ainda não definido</span>') +
+      linhaInfo("Loja / catálogo",
+        (loja.aberto !== false ? "Aberta" : "Fechada") + " • catálogo " +
+        (loja.catalogoAtivo ? "ativo" : "desativado")) +
+      linhaInfo("Plano", "<strong>" + esc(planoLabel(loja)) + "</strong>" +
+        (texto(loja.planoNome) ? " — " + esc(loja.planoNome) : "") +
+        (num(loja.planoPreco) ? " — " + brl(num(loja.planoPreco)) : "")) +
+      linhaInfo("Vencimento", liberado ? "Sem vencimento"
+        : venc ? esc(dataLabel(venc)) : "—") +
+      linhaInfo("Desconto na renovação", desconto
+        ? "−" + brl(desconto) + " (só esta loja)" : "Sem desconto") +
+      (num(loja.createdAtMillis)
+        ? linhaInfo("Cadastro", esc(dataLabel(num(loja.createdAtMillis)))) : "") +
+      "</table>" +
+      '<p class="muted small" style="margin-top:1rem">Senha: não fica visível ' +
+      "por segurança (nem para o administrador). Se o cliente esqueceu, envie " +
+      "o link para ele criar uma nova.</p>" +
+      '<div class="row" style="margin-top:.6rem">' +
+      '<button class="btn btn-primario" id="info-senha"' + (email ? "" : " disabled") +
+      ' title="' + (email ? "Enviar o link do Firebase para o cliente criar uma senha nova"
+        : "Esta loja ainda não tem e-mail cadastrado") +
+      '">Enviar link para criar senha nova</button>' +
+      '<button class="btn btn-verde" id="info-whatsapp">WhatsApp da loja</button>' +
+      '<button class="btn" id="info-copiar"' + (loja.slug ? "" : " disabled") +
+      ">Copiar link do catálogo</button>" +
+      '<button class="btn" id="info-editar">Editar dados da loja</button>' +
+      "</div></section>" +
+      '<section class="card"><h3>Motoboys vinculados</h3>' +
+      (motoboysLoja === null ? '<p class="muted">Carregando motoboys...</p>'
+        : erroMotoboys ? '<p class="muted">' + esc(erroMotoboys) + "</p>"
+        : motoboysLoja.length ? motoboysLoja.map(function (m) {
+            var contato = [texto(m.telefone),
+              texto(m.email) || texto(m.emailCadastro)].filter(Boolean).join(" • ");
+            return '<p style="margin:.45rem 0"><strong>' + esc(m.nome || "Motoboy") +
+              '</strong> <span style="color:' +
+              (m.online ? "var(--green)" : "var(--muted)") + ';font-weight:800">' +
+              (m.online ? "● Online" : "○ Offline") + "</span>" +
+              (contato ? '<br><span class="muted small">' + esc(contato) + "</span>" : "") +
+              "</p>";
+          }).join("")
+        : '<p class="muted">Nenhum motoboy vinculado a esta loja.</p>') +
+      "</section>";
+    $("info-voltar").onclick = function () {
+      adminInfoLojaId = null; formAberto = false; render();
+    };
+    $("info-editar").onclick = function () { renderAdminEditarLoja(loja); };
+    $("info-whatsapp").onclick = function () { adminAcao("whatsapp", loja); };
+    $("info-copiar").onclick = function () {
+      if (loja.slug) adminAcao("copiar", loja);
+    };
+    $("info-senha").onclick = function () {
+      enviarLinkSenhaLojaAdmin(loja, $("info-senha"));
+    };
+  }
+  function enviarLinkSenhaLojaAdmin(loja, botao) {
+    var email = texto(loja.emailCadastro);
+    if (!email) {
+      return alert("Esta loja ainda não tem e-mail cadastrado. O e-mail aparece " +
+        "quando a loja entrar no app/painel atualizado.");
+    }
+    if (!confirm("Enviar o link para criar uma senha nova para " +
+        (loja.nome || "esta loja") + "?\n\nO link vai para " + email +
+        " e abre a página do Firebase para o cliente criar a senha nova. " +
+        "A senha atual continua valendo até ele trocar.")) return;
+    if (botao) { botao.disabled = true; botao.textContent = "Enviando o link..."; }
+    function restaurar() {
+      if (botao && document.body.contains(botao)) {
+        botao.disabled = false;
+        botao.textContent = "Enviar link para criar senha nova";
+      }
+    }
+    enviarLinkNovaSenha(email).then(function () {
+      restaurar();
+      alert(DEMO
+        ? "Link para criar senha nova (demonstração)\n\nNa demonstração nenhum " +
+          "e-mail real é enviado. O link iria para " + email + "."
+        : "Link enviado para " + email + ".\n\nPeça para o cliente conferir a " +
+          "caixa de entrada e o spam; o link abre a página do Firebase para " +
+          "ele criar a senha nova.");
+    }).catch(function (e) {
+      restaurar();
+      if (/EMAIL_NOT_FOUND|USER_DISABLED/.test((e && e.message) || "")) {
+        return alert("O Firebase não encontrou uma conta de login com " + email +
+          ".\n\nConfira se o e-mail cadastrado é o mesmo e-mail de login da " +
+          "loja: corrigir o e-mail aqui no painel não muda o e-mail de login.");
+      }
+      alert(erroAmigavel(e));
+    });
+  }
+  function renderAdminEditarLoja(loja) {
+    formAberto = true; adminInfoLojaId = loja.id;
+    $("main").innerHTML =
+      titulo("Editar dados — " + (loja.nome || "loja"),
+        "Editando pelo cliente: nome, contato e catálogo desta loja.") +
+      '<form id="form-editar-loja" class="card">' +
+      campo("Nome da loja *", '<input id="ed-nome" required value="' +
+        esc(loja.nome || "") + '">') +
+      campo("Telefone / WhatsApp da loja (com DDD)",
+        '<input id="ed-telefone" type="tel" placeholder="(00) 90000-0000" value="' +
+        esc(loja.telefone || "") + '">') +
+      campo("Descrição", '<textarea id="ed-descricao">' +
+        esc(loja.descricao || "") + "</textarea>") +
+      campo("Endereço", '<input id="ed-endereco" value="' +
+        esc(loja.endereco || "") + '">') +
+      campo("Chave Pix (para o cliente pagar o pedido)",
+        '<input id="ed-pix" value="' + esc(loja.pixChave || "") + '">') +
+      campo("E-mail cadastrado",
+        '<input id="ed-email" type="email" autocomplete="off" value="' +
+        esc(loja.emailCadastro || "") + '">' +
+        '<p class="muted small">Corrigir aqui muda só o e-mail exibido no painel; ' +
+        "o e-mail de login continua o mesmo.</p>") +
+      campo("Endereço do catálogo (slug) — somente leitura",
+        '<input id="ed-slug" readonly value="' + esc(loja.slug || "") + '">' +
+        '<p class="muted small">O endereço do catálogo não muda por aqui, ' +
+        "para o link dos clientes continuar o mesmo.</p>") +
+      '<label class="check"><input type="checkbox" id="ed-aberto"' +
+      (loja.aberto !== false ? " checked" : "") + "> Loja aberta</label>" +
+      '<label class="check"><input type="checkbox" id="ed-catalogo"' +
+      (loja.catalogoAtivo ? " checked" : "") + "> Catálogo ativo</label>" +
+      '<div class="row" style="margin-top:.8rem">' +
+      '<button class="btn" type="button" id="ed-voltar">Voltar às informações</button>' +
+      '<button class="btn btn-primario" type="submit" id="ed-salvar">Salvar dados da loja</button>' +
+      "</div></form>";
+    $("ed-voltar").onclick = function () { abrirInformacoesLoja(loja); };
+    $("form-editar-loja").onsubmit = function (ev) {
+      ev.preventDefault();
+      var nome = texto($("ed-nome").value);
+      if (!nome) return alert("Preencha o nome da loja.");
+      var telefone = formatarWhatsappLoja($("ed-telefone").value);
+      if (telefone === null) {
+        return alert("Telefone/WhatsApp inválido: informe DDD + número " +
+          "(ex.: (11) 99999-0000) ou deixe vazio.");
+      }
+      var email = texto($("ed-email").value).toLowerCase();
+      if (email && !emailValido(email)) {
+        return alert("Confira o e-mail cadastrado: o formato parece inválido " +
+          "(ex.: nome@exemplo.com), ou deixe vazio.");
+      }
+      var dados = {
+        nome: nome, telefone: telefone,
+        descricao: texto($("ed-descricao").value),
+        endereco: texto($("ed-endereco").value),
+        pixChave: texto($("ed-pix").value), emailCadastro: email,
+        aberto: $("ed-aberto").checked, catalogoAtivo: $("ed-catalogo").checked
+      };
+      var botao = $("ed-salvar");
+      botao.disabled = true; botao.textContent = "Salvando...";
+      salvarEdicaoLojaAdmin(loja, dados).then(function (resultado) {
+        toast("Dados de " + (loja.nome || "loja") + " salvos.");
+        abrirInformacoesLoja(loja);
+        if (!resultado.espelhoAtualizado) {
+          alert("Os dados da loja foram salvos, mas o espelho público do " +
+            "catálogo ainda não existe, então ele não foi criado por aqui " +
+            "(criar sem o plano poderia liberar o catálogo). O catálogo " +
+            "continua como estava.");
+        }
+      }).catch(function (e) {
+        botao.disabled = false; botao.textContent = "Salvar dados da loja";
+        alert(erroEdicaoLojaAdmin(e, loja));
+      });
+    };
+  }
+  function salvarEdicaoLojaAdmin(loja, dados) {
+    var campos = camposEdicaoLojaAdmin(dados, Date.now());
+    // PATCH parcial no privado primeiro: sem as regras v2.2, editar
+    // outra loja falha aqui e nada é alterado.
+    return updateDoc("estabelecimentos", loja.id, campos.privado)
+      .then(function () {
+        Object.assign(loja, campos.privado);
+        if (loja.id === session.uid && perfil) Object.assign(perfil, campos.privado);
+        return getDoc("catalogos", loja.id);
+      }, function (e) { e.etapa = "privado"; throw e; })
+      .then(function (espelhoExistente) {
+        // Sem espelho, não cria um parcial sem plano/slug (poderia
+        // liberar o catálogo de loja vencida/suspensa).
+        if (!espelhoExistente) return { espelhoAtualizado: false };
+        return updateDoc("catalogos", loja.id, campos.publico)
+          .then(function () { return { espelhoAtualizado: true }; });
+      })
+      .catch(function (e) {
+        if (!e.etapa) e.etapa = "espelho";
+        throw e;
+      });
+  }
+  function erroEdicaoLojaAdmin(e, loja) {
+    var permissao = /PERMISSION_DENIED|insufficient permissions/i
+      .test((e && e.message) || "");
+    if (!permissao) {
+      return erroAmigavel(e) + (e && e.etapa === "espelho"
+        ? "\n\nOs dados privados já foram salvos; só o espelho público do " +
+          "catálogo não atualizou. Nada foi apagado."
+        : "\n\nNada foi alterado nem apagado.");
+    }
+    var msg = "Sem permissão para salvar os dados desta loja.\n\n" +
+      "Se as regras novas do Firestore (v2.2) ainda não foram publicadas, " +
+      "publique as regras novas e tente de novo.";
+    if (loja && loja.id === session.uid) {
+      msg += "\n\nNa sua própria loja, o e-mail cadastrado precisa ser o " +
+        "mesmo e-mail do seu login.";
+    }
+    msg += e && e.etapa === "espelho"
+      ? "\n\nOs dados privados já foram salvos; só o espelho público do " +
+        "catálogo não atualizou. Nada foi apagado."
+      : "\n\nNada foi alterado nem apagado.";
+    return msg;
   }
   function salvarPlanoLoja(loja, fields) {
     return updateDoc("estabelecimentos", loja.id, fields).then(function () {
@@ -2952,6 +3376,7 @@ window.CATALOGO_CONFIG = {
   }
   function adminAcao(acao, loja) {
     var now = Date.now(), venc = num(loja.planoVencimentoMillis);
+    if (acao === "informacoes") return abrirInformacoesLoja(loja);
     if (acao === "excluir-loja") return confirmarExcluirLoja(loja);
     if (acao === "whatsapp") {
       // Ícone do Admin (v1.29): abre a conversa com a loja, sem
