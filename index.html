@@ -92,7 +92,7 @@ body {
 /* ---------- layout ---------- */
 .app {
   max-width: 760px; margin: 0 auto;
-  padding: 1rem 1rem 6.5rem;
+  padding: 1rem 1rem 10.5rem;
 }
 .view-titulo { margin: .4rem 0 1rem; font-size: 1.35rem; }
 
@@ -233,7 +233,8 @@ body {
 
 /* ---------- barra do carrinho ---------- */
 .cart-bar {
-  position: fixed; left: 0; right: 0; bottom: 0; z-index: 20;
+  position: fixed; left: 0; right: 0;
+  bottom: calc(64px + env(safe-area-inset-bottom)); z-index: 20;
   background: var(--surface);
   border-top: 1px solid var(--border);
   box-shadow: 0 -4px 18px rgba(41, 37, 36, .12);
@@ -485,17 +486,6 @@ body[data-tema="escuro"] .promocao-contagem,
 body[data-tema="escuro"] .produto-preco-promo { color: #fb923c; }
 
 /* ---------- aba "Meu pedido" (pedido salvo neste navegador) ---------- */
-.abas-principais {
-  position: sticky; top: .6rem; z-index: 15;
-  display: flex; gap: .4rem;
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: 999px;
-  box-shadow: var(--shadow);
-  padding: .35rem;
-  margin-bottom: 1rem;
-}
-.abas-principais[hidden] { display: none; }
 .aba-btn {
   flex: 1 1 0;
   border: 0; border-radius: 999px;
@@ -637,6 +627,62 @@ body[data-tema="escuro"] .pers-opcao-preco { color: var(--accent); }
 .pers-rodape { display: flex; align-items: center; gap: .8rem; }
 .pers-btn-adicionar { flex: 1 1 auto; width: auto; }
 
+/* ---------- dados salvos / carrinho salvo / repetir / navegação ---------- */
+.aviso-carrinho { background: #fef3c7; color: #92400e; }
+body[data-tema="escuro"] .aviso-carrinho { background: #713f12; color: #fde68a; }
+.dados-salvos-box {
+  border: 1.5px dashed var(--accent); background: var(--accent-soft);
+  border-radius: var(--radius); padding: .9rem 1rem; margin-bottom: 1rem;
+}
+.dados-salvos-box[hidden] { display: none; }
+.dados-salvos-titulo { margin: 0; font-weight: 800; color: var(--accent-dark); }
+body[data-tema="escuro"] .dados-salvos-titulo { color: var(--accent); }
+.dados-salvos-resumo { margin: .3rem 0 0; font-weight: 600; overflow-wrap: anywhere; }
+.dados-salvos-nota { margin: .35rem 0 0; font-size: .88rem; }
+.dados-salvos-acoes { display: flex; gap: .6rem; flex-wrap: wrap; margin-top: .7rem; }
+.btn-apagar-dados { border-color: var(--erro); color: var(--erro); }
+.repetir-wrap {
+  position: fixed; left: 50%; transform: translateX(-50%);
+  bottom: calc(78px + env(safe-area-inset-bottom)); z-index: 21;
+  width: min(92vw, 520px);
+}
+.repetir-wrap[hidden] { display: none; }
+.btn-repetir {
+  width: 100%; border: 0; border-radius: 999px; cursor: pointer;
+  background: linear-gradient(135deg, #f59e0b, #ea580c); color: #fff;
+  font: inherit; font-size: 1.05rem; font-weight: 800;
+  padding: 1rem 2.6rem 1rem 1.2rem;
+  box-shadow: 0 8px 24px rgba(234, 88, 12, .4);
+}
+.btn-repetir-fechar {
+  position: absolute; top: -10px; left: -6px;
+  width: 28px; height: 28px; border-radius: 50%;
+  border: 0; background: #dc2626; color: #fff;
+  font-size: 1.05rem; line-height: 1; cursor: pointer;
+  box-shadow: var(--shadow);
+}
+.nav-inferior {
+  position: fixed; left: 0; right: 0; bottom: 0; z-index: 22;
+  height: calc(64px + env(safe-area-inset-bottom));
+  padding-bottom: env(safe-area-inset-bottom);
+  background: var(--surface); border-top: 1px solid var(--border);
+  box-shadow: 0 -4px 18px rgba(41, 37, 36, .12);
+  display: flex; justify-content: center;
+}
+.nav-inferior[hidden] { display: none; }
+.nav-inferior-btn {
+  position: relative; flex: 1 1 0; max-width: 240px;
+  border: 0; background: transparent; color: var(--muted);
+  font: inherit; font-size: .8rem; font-weight: 700;
+  display: flex; flex-direction: column; align-items: center;
+  justify-content: center; gap: .1rem; cursor: pointer; padding: .3rem 0;
+}
+.nav-inferior-icone { font-size: 1.3rem; line-height: 1.15; }
+.nav-inferior-btn.nav-ativa { color: var(--accent-dark); }
+body[data-tema="escuro"] .nav-inferior-btn.nav-ativa { color: var(--accent); }
+.nav-badge { position: absolute; top: 4px; right: calc(50% - 30px); }
+.rodape { padding-bottom: calc(5.5rem + env(safe-area-inset-bottom)); }
+
 </style>
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ccircle cx='50' cy='50' r='46' fill='%23c2410c'/%3E%3Ctext x='50' y='66' font-size='52' text-anchor='middle' fill='white' font-family='sans-serif' font-weight='bold'%3EC%3C/text%3E%3C/svg%3E">
 </head>
@@ -658,15 +704,6 @@ body[data-tema="escuro"] .pers-opcao-preco { color: var(--accent); }
   </header>
 
   <main id="app" class="app">
-    <!-- Abas: "Meu pedido" só aparece quando há pedido salvo neste
-         navegador para esta loja (localStorage, ver app.js). -->
-    <nav id="abas-principais" class="abas-principais" aria-label="Cardápio e meu pedido" hidden>
-      <button type="button" id="aba-cardapio" class="aba-btn" aria-pressed="true">Cardápio</button>
-      <button type="button" id="aba-meu-pedido" class="aba-btn" aria-pressed="false">
-        Meu pedido
-        <span id="aba-meu-pedido-badge" class="aba-badge" hidden></span>
-      </button>
-    </nav>
 
     <!-- Estado: meu pedido (salvo neste navegador, por loja) -->
     <section id="view-meu-pedido" class="view" hidden>
@@ -704,9 +741,10 @@ body[data-tema="escuro"] .pers-opcao-preco { color: var(--accent); }
       <div id="aviso-fechado" class="aviso aviso-fechado" hidden role="alert"></div>
 
       <div class="busca-wrap">
-        <label class="sr-only" for="busca">Buscar no cardápio</label>
-        <input id="busca" type="search" placeholder="Buscar no cardápio…" autocomplete="off">
+        <label class="sr-only" for="busca">Buscar por produtos ou categorias</label>
+        <input id="busca" type="search" placeholder="Busque por produtos ou categorias..." autocomplete="off">
       </div>
+      <p id="aviso-carrinho" class="aviso aviso-carrinho" role="status" hidden></p>
 
       <nav id="categorias-nav" class="categorias-nav" aria-label="Categorias do cardápio"></nav>
 
@@ -719,6 +757,7 @@ body[data-tema="escuro"] .pers-opcao-preco { color: var(--accent); }
       <button type="button" id="btn-voltar" class="btn-voltar">← Voltar ao cardápio</button>
       <h2 class="view-titulo">Finalizar pedido</h2>
 
+      <p id="aviso-carrinho-checkout" class="aviso aviso-carrinho" role="status" hidden></p>
       <div class="card">
         <h3>Seu pedido</h3>
         <div id="checkout-itens"></div>
@@ -728,6 +767,17 @@ body[data-tema="escuro"] .pers-opcao-preco { color: var(--accent); }
       <form id="form-pedido" novalidate>
         <div class="card">
           <h3>Seus dados</h3>
+          <div id="dados-salvos-box" class="dados-salvos-box" hidden>
+            <p class="dados-salvos-titulo">Dados salvos neste celular</p>
+            <p id="dados-salvos-resumo" class="dados-salvos-resumo"></p>
+            <p class="muted dados-salvos-nota">Ficam salvos só neste aparelho, nesta loja,
+              para o próximo pedido vir preenchido. O CPF nunca é salvo aqui.
+              Confira abaixo e altere o que precisar.</p>
+            <div class="dados-salvos-acoes">
+              <button type="button" id="btn-alterar-dados" class="btn-secundario">Alterar</button>
+              <button type="button" id="btn-apagar-dados" class="btn-secundario btn-apagar-dados">Apagar meus dados</button>
+            </div>
+          </div>
           <div class="campo">
             <label for="f-nome">Nome *</label>
             <input id="f-nome" name="nome" type="text" autocomplete="name" placeholder="Seu nome" required>
@@ -940,6 +990,16 @@ body[data-tema="escuro"] .pers-opcao-preco { color: var(--accent); }
     </div>
   </div>
 
+  <!-- Repetir último pedido (estilo do print de referência): aparece
+       com carrinho vazio quando há último pedido salvo neste celular. -->
+  <div id="repetir-wrap" class="repetir-wrap" hidden>
+    <button type="button" id="btn-repetir-pedido" class="btn-repetir">
+      <span aria-hidden="true">↻</span> Repetir Último Pedido <span aria-hidden="true">›</span>
+    </button>
+    <button type="button" id="btn-repetir-fechar" class="btn-repetir-fechar"
+      aria-label="Esconder Repetir Último Pedido">×</button>
+  </div>
+
   <!-- Barra fixa do carrinho -->
   <div id="cart-bar" class="cart-bar" hidden>
     <div class="cart-bar-info" aria-live="polite">
@@ -948,6 +1008,24 @@ body[data-tema="escuro"] .pers-opcao-preco { color: var(--accent); }
     </div>
     <button type="button" id="btn-finalizar" class="btn-primario btn-cart">Ver carrinho e finalizar</button>
   </div>
+
+  <!-- Navegação inferior fixa: Produtos | Carrinho | Pedidos -->
+  <nav id="nav-inferior" class="nav-inferior" aria-label="Navegação do catálogo" hidden>
+    <button type="button" id="nav-produtos" class="nav-inferior-btn" aria-pressed="true">
+      <span class="nav-inferior-icone" aria-hidden="true">▦</span>
+      <span>Produtos</span>
+    </button>
+    <button type="button" id="nav-carrinho" class="nav-inferior-btn" aria-pressed="false">
+      <span class="nav-inferior-icone" aria-hidden="true">🛒</span>
+      <span>Carrinho</span>
+      <span id="nav-carrinho-badge" class="aba-badge nav-badge" hidden></span>
+    </button>
+    <button type="button" id="nav-pedidos" class="nav-inferior-btn" aria-pressed="false">
+      <span class="nav-inferior-icone" aria-hidden="true">🧾</span>
+      <span>Pedidos</span>
+      <span id="nav-pedidos-badge" class="aba-badge nav-badge" hidden></span>
+    </button>
+  </nav>
 
   <footer class="rodape">
     <p id="rodape-texto">Peça pelo catálogo online e receba em casa.</p>
@@ -999,6 +1077,10 @@ window.CATALOGO_CONFIG = {
    o cardápio continua visível, com banner e próxima abertura, e o
    pedido fica bloqueado. A página recheca a cada 30s para virar
    sozinha na abertura/fechamento, sem mexer em carrinho/Meu pedido.
+   Dados salvos do cliente, carrinho salvo e "Repetir Último
+   Pedido": localStorage por loja (demo com chave própria), sem
+   CPF; navegação inferior Produtos | Carrinho | Pedidos e busca
+   por produtos/categorias sem acento.
    Modo demonstração: config.js com placeholder OU ?demo=1 na URL
    (?demo=1&plano=vencido pré-visualiza a tela de loja indisponível;
    ?demo=1&horario=fechada pré-visualiza a loja fechada pelo horário,
@@ -1151,6 +1233,15 @@ window.CATALOGO_CONFIG = {
   // (demonstração tem chave própria). Ver bloco de lógica pura abaixo.
   var pedidosSalvos = [];
   var chavePedidosAtual = "";
+  // Dados salvos do cliente / carrinho salvo / último pedido: só
+  // neste navegador, por loja (demo com chave própria). CPF nunca.
+  var dadosClienteSalvos = null;
+  var carrinhoSalvoBruto = [];
+  var ultimoPedidoItens = [];
+  var carrinhoRestaurado = false; // só persiste depois de restaurar
+  var dadosClienteAplicados = false;
+  var repetirDispensado = false;
+  var avisoCarrinhoTexto = "";
   var viewAtual = "view-mensagem";
   var viewRetornoMeuPedido = "view-catalogo";
   var meuPedidoTimer = null;
@@ -1648,6 +1739,245 @@ window.CATALOGO_CONFIG = {
   /* PRODUTOS-FISICOS-LOGIC:END */
 
   /* ============================================================
+     CLIENTE-LOGIC:START
+     Dados salvos do cliente + carrinho salvo + repetir último
+     pedido + busca (lógica pura, sem DOM/rede/localStorage,
+     extraível para teste em Node junto de PERSONALIZACAO-LOGIC e
+     PRODUTOS-FISICOS-LOGIC). Tudo fica SÓ no navegador do cliente,
+     em chaves isoladas por loja/slug (demo com chave própria):
+       - dados do cliente: nome, WhatsApp, endereço, complemento,
+         referência, bairro e forma de pagamento preferida. CPF e
+         troco NUNCA são salvos aqui.
+       - carrinho: linhas com personalização/variante, para fechar
+         e reabrir o link sem perder os itens. Ao restaurar, preços
+         e opções são conferidos contra o cardápio ATUAL: produto
+         que saiu/indisponível ou variante que não existe mais é
+         removido com aviso; preço/promoção atual vale.
+       - último pedido: itens do último pedido concluído, para o
+         botão "Repetir Último Pedido" repor no carrinho com os
+         preços atuais (o cliente revisa antes de finalizar).
+     ============================================================ */
+  function clTexto(v, limite) {
+    return (typeof v === "string" ? v.trim() : "").slice(0, limite || 200);
+  }
+  function clNum(v) {
+    var n = typeof v === "number" ? v : parseFloat(v);
+    return isFinite(n) ? n : 0;
+  }
+  function semAcentoBusca(v) {
+    return clTexto(v, 500).toLowerCase()
+      .normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+  }
+  // Busca por produtos/categorias sem acento nem caixa; cada palavra
+  // digitada precisa aparecer (nome, descrição, categoria, garantia,
+  // cores/tamanhos).
+  function produtoCombinaBusca(produto, busca) {
+    var termos = semAcentoBusca(busca).split(/\s+/).filter(Boolean);
+    if (!termos.length) return true;
+    if (!produto) return false;
+    var alvo = semAcentoBusca([
+      produto.nome, produto.descricao, produto.categoria,
+      produto.garantia || "",
+      (produto.cores || []).join(" "),
+      (produto.tamanhos || []).join(" ")
+    ].join(" "));
+    return termos.every(function (t) { return alvo.indexOf(t) >= 0; });
+  }
+  // Chave local isolada por loja; demonstração nunca mistura.
+  function chaveLocalCatalogo(tipo, slug, demo) {
+    var base = "maxEntregas." + clTexto(tipo, 40) + ".v1:";
+    if (demo) return base + "demo";
+    var s = clTexto(slug, 200).toLowerCase();
+    return s ? base + encodeURIComponent(s) : "";
+  }
+  var CL_PAGAMENTOS = ["Pix", "Cartão", "Dinheiro"];
+  // Só os campos permitidos, com tetos. CPF/troco/observações de um
+  // JSON antigo ou adulterado são descartados aqui.
+  function normalizarDadosCliente(bruto) {
+    if (!bruto || typeof bruto !== "object") return null;
+    var dados = {
+      nome: clTexto(bruto.nome, 80),
+      telefone: clTexto(bruto.telefone, 20),
+      endereco: clTexto(bruto.endereco, 200),
+      complemento: clTexto(bruto.complemento, 100),
+      referencia: clTexto(bruto.referencia, 100),
+      bairro: clTexto(bruto.bairro, 80),
+      formaPagamento: CL_PAGAMENTOS.indexOf(clTexto(bruto.formaPagamento, 20)) >= 0
+        ? clTexto(bruto.formaPagamento, 20) : "",
+      atualizadoEm: Math.max(0, Math.floor(clNum(bruto.atualizadoEm)))
+    };
+    if (!dados.nome && !dados.telefone && !dados.endereco) return null;
+    return dados;
+  }
+  // Dados para salvar a partir do pedido concluído. Pedido de
+  // retirada não apaga o endereço salvo de um pedido de entrega
+  // anterior (e vice-versa, os campos novos vencem).
+  function dadosClienteParaSalvar(pedido, anterior, agora) {
+    pedido = pedido || {};
+    var antes = normalizarDadosCliente(anterior) || {};
+    var retirada = pedido.tipoEntrega === "retirada";
+    return normalizarDadosCliente({
+      nome: pedido.clienteNome || antes.nome,
+      telefone: pedido.clienteTelefone || antes.telefone,
+      endereco: retirada ? antes.endereco : pedido.endereco,
+      complemento: retirada ? antes.complemento : pedido.complemento,
+      referencia: retirada ? antes.referencia : pedido.referencia,
+      bairro: retirada ? antes.bairro : pedido.bairro,
+      formaPagamento: pedido.formaPagamento || antes.formaPagamento,
+      atualizadoEm: agora || Date.now()
+    });
+  }
+  // Linha salva (carrinho/último pedido): o mínimo para repor o item
+  // conferindo contra o cardápio atual.
+  function normalizarLinhaSalva(bruto) {
+    if (!bruto || typeof bruto !== "object") return null;
+    var produtoId = clTexto(bruto.produtoId, 128);
+    if (!produtoId) return null;
+    var qtd = Math.floor(clNum(bruto.quantidade));
+    if (qtd < 1) return null;
+    return {
+      produtoId: produtoId,
+      nome: clTexto(bruto.nome, 120),
+      quantidade: Math.min(99, qtd),
+      precoBase: Math.max(0, Math.round(clNum(bruto.precoBase) * 100) / 100),
+      precoUnitario: Math.max(0, Math.round(clNum(bruto.precoUnitario) * 100) / 100),
+      precoOriginal: Math.max(0, Math.round(clNum(bruto.precoOriginal) * 100) / 100),
+      promocao: bruto.promocao === true,
+      removidosIds: idsValidos(bruto.removidosIds),
+      extrasIds: idsValidos(bruto.extrasIds),
+      cor: clTexto(bruto.cor, 30),
+      tamanho: clTexto(bruto.tamanho, 30),
+      garantia: limparGarantia(bruto.garantia)
+    };
+  }
+  function normalizarLinhasSalvas(bruto) {
+    return (Array.isArray(bruto) ? bruto : [])
+      .map(normalizarLinhaSalva).filter(Boolean).slice(0, 50);
+  }
+  function linhaParaSalvar(entrada, nomeProduto) {
+    entrada = entrada || {};
+    return normalizarLinhaSalva({
+      produtoId: entrada.produtoId,
+      nome: nomeProduto || entrada.nome,
+      quantidade: entrada.quantidade,
+      precoBase: entrada.precoBase,
+      precoUnitario: entrada.precoUnitario,
+      precoOriginal: entrada.precoOriginal,
+      promocao: entrada.promocao,
+      removidosIds: entrada.removidosIds,
+      extrasIds: entrada.extrasIds,
+      cor: entrada.cor,
+      tamanho: entrada.tamanho,
+      garantia: entrada.garantia
+    });
+  }
+  function precoBaseAtualProduto(produto, agora) {
+    agora = agora || Date.now();
+    var promo = !!(produto && produto.promocaoAtiva && produto.preco > 0 &&
+      produto.precoPromocional > 0 &&
+      produto.precoPromocional < produto.preco &&
+      produto.promocaoFimMillis > agora);
+    return {
+      precoBase: promo ? produto.precoPromocional : Math.max(0, clNum(produto && produto.preco)),
+      promocao: promo
+    };
+  }
+  // Repõe linhas salvas contra o cardápio ATUAL (carrinho restaurado
+  // e repetir último pedido usam a mesma conferência):
+  // - produto fora do cardápio/indisponível: linha removida;
+  // - cor/tamanho que não existe mais (ou falta escolha exigida):
+  //   linha removida;
+  // - ingrediente/extra que sumiu: só aquela opção cai;
+  // - preço/promoção/garantia: valem os de agora.
+  function montarLinhasAtuais(linhasSalvas, produtosLista, ingredientesPorId,
+      tipoLoja, segmento, agora) {
+    var porId = {};
+    (Array.isArray(produtosLista) ? produtosLista : []).forEach(function (p) {
+      if (p && p.id) porId[p.id] = p;
+    });
+    var linhas = [];
+    var porChave = {};
+    var removidos = [];
+    var ajustados = false;
+    var precosMudaram = false;
+    normalizarLinhasSalvas(linhasSalvas).forEach(function (salva) {
+      var produto = porId[salva.produtoId];
+      if (!produto) {
+        removidos.push(salva.nome || "Um item");
+        return;
+      }
+      var opcoes = opcoesVariante(produto, tipoLoja, segmento);
+      var cor = opcoes.temVariante ? salva.cor : "";
+      var tamanho = opcoes.temVariante ? salva.tamanho : "";
+      if (!varianteValida(produto, tipoLoja, segmento, cor, tamanho).ok) {
+        removidos.push(produto.nome);
+        return;
+      }
+      var resolvida = resolverPersonalizacao(produto, ingredientesPorId, tipoLoja);
+      var removidosOk = resolvida.ingredientes.filter(function (ing) {
+        return salva.removidosIds.indexOf(ing.id) >= 0;
+      });
+      var extrasOk = resolvida.extras.filter(function (ing) {
+        return salva.extrasIds.indexOf(ing.id) >= 0;
+      });
+      if (removidosOk.length !== salva.removidosIds.length ||
+          extrasOk.length !== salva.extrasIds.length) ajustados = true;
+      var atual = precoBaseAtualProduto(produto, agora);
+      var extrasSnapshot = extrasOk.map(function (ing) {
+        return { id: ing.id, nome: ing.nome,
+          preco: Math.round(Math.max(0, clNum(ing.precoAdicional)) * 100) / 100 };
+      });
+      var precoUnitario = precoUnitarioPersonalizado(atual.precoBase, extrasSnapshot);
+      if (Math.abs(precoUnitario - salva.precoUnitario) > 0.005) precosMudaram = true;
+      var chave = chaveVariante(chaveCarrinho(produto.id,
+        removidosOk.map(function (i) { return i.id; }),
+        extrasOk.map(function (i) { return i.id; })), cor, tamanho);
+      var existente = porChave[chave];
+      if (existente) {
+        existente.quantidade = Math.min(99, existente.quantidade + salva.quantidade);
+        return;
+      }
+      var linha = {
+        chave: chave,
+        produtoId: produto.id,
+        nome: produto.nome,
+        quantidade: salva.quantidade,
+        precoBase: atual.precoBase,
+        precoUnitario: precoUnitario,
+        precoOriginal: Math.max(0, clNum(produto.preco)),
+        promocao: atual.promocao,
+        removidosIds: removidosOk.map(function (i) { return i.id; }),
+        removidos: removidosOk.map(function (i) { return i.nome; }),
+        extrasIds: extrasOk.map(function (i) { return i.id; }),
+        extras: extrasSnapshot,
+        cor: cor,
+        tamanho: tamanho,
+        garantia: garantiaProduto(produto, tipoLoja)
+      };
+      porChave[chave] = linha;
+      linhas.push(linha);
+    });
+    return {
+      linhas: linhas,
+      removidos: removidos,
+      ajustados: ajustados,
+      precosMudaram: precosMudaram
+    };
+  }
+  var ClienteLogic = {
+    semAcentoBusca: semAcentoBusca,
+    produtoCombinaBusca: produtoCombinaBusca,
+    chaveLocalCatalogo: chaveLocalCatalogo,
+    normalizarDadosCliente: normalizarDadosCliente,
+    dadosClienteParaSalvar: dadosClienteParaSalvar,
+    normalizarLinhaSalva: normalizarLinhaSalva,
+    normalizarLinhasSalvas: normalizarLinhasSalvas,
+    linhaParaSalvar: linhaParaSalvar,
+    montarLinhasAtuais: montarLinhasAtuais
+  };
+  /* CLIENTE-LOGIC:END */
+
+  /* ============================================================
      HORARIO-LOGIC:START
      Horário de funcionamento (lógica pura, sem DOM/rede, extraível
      para teste em Node; mesma regra no catálogo, no painel e no app):
@@ -1949,6 +2279,207 @@ window.CATALOGO_CONFIG = {
     renderizarMeuPedido();
   }
 
+  /* ----- dados salvos do cliente, carrinho salvo, último pedido -----
+     localStorage isolado por loja/slug (demo: chave própria). Se o
+     navegador bloquear (privado), tudo funciona na sessão e o
+     pedido nunca é bloqueado por isso. */
+  function chaveLocal(tipo) {
+    return chaveLocalCatalogo(tipo, slugChavePedidos(), DEMO);
+  }
+  function lerLocalJson(chave) {
+    if (!chave) return null;
+    try {
+      var bruto = window.localStorage.getItem(chave);
+      return bruto ? JSON.parse(bruto) : null;
+    } catch (e) { return null; }
+  }
+  function gravarLocalJson(chave, valor) {
+    if (!chave) return false;
+    try {
+      if (valor == null) window.localStorage.removeItem(chave);
+      else window.localStorage.setItem(chave, JSON.stringify(valor));
+      return true;
+    } catch (e) { return false; }
+  }
+  function carregarDadosLocaisCliente() {
+    dadosClienteSalvos = normalizarDadosCliente(lerLocalJson(chaveLocal("dadosCliente")));
+    carrinhoSalvoBruto = normalizarLinhasSalvas(lerLocalJson(chaveLocal("carrinho")));
+    ultimoPedidoItens = normalizarLinhasSalvas(lerLocalJson(chaveLocal("ultimoPedido")));
+    atualizarBoxDadosSalvos();
+  }
+  function linhasDoCarrinhoParaSalvar() {
+    return Object.keys(carrinho).map(function (chave) {
+      var e = carrinho[chave];
+      var produto = produtoPorId(e.produtoId);
+      return linhaParaSalvar(e, produto ? produto.nome : e.nome);
+    }).filter(Boolean);
+  }
+  function persistirCarrinho() {
+    if (!carrinhoRestaurado) return; // não apaga o salvo antes de restaurar
+    var linhas = linhasDoCarrinhoParaSalvar();
+    gravarLocalJson(chaveLocal("carrinho"), linhas.length ? linhas : null);
+  }
+  function mostrarAvisoCarrinho(textoAviso) {
+    avisoCarrinhoTexto = textoAviso || "";
+    ["aviso-carrinho", "aviso-carrinho-checkout"].forEach(function (id) {
+      var caixa = $(id);
+      if (!caixa) return;
+      caixa.hidden = !avisoCarrinhoTexto;
+      caixa.textContent = avisoCarrinhoTexto;
+    });
+  }
+  function avisoDeConferencia(resultado, contexto) {
+    var partes = [];
+    if (resultado.removidos.length) {
+      partes.push(contexto + ": " + resultado.removidos.join(", ") +
+        (resultado.removidos.length === 1
+          ? " não está mais disponível e saiu do carrinho."
+          : " não estão mais disponíveis e saíram do carrinho."));
+    }
+    if (resultado.ajustados) {
+      partes.push("Alguma opção (ingrediente/extra) não existe mais e foi ajustada.");
+    }
+    if (resultado.precosMudaram) {
+      partes.push("Os preços foram atualizados para os valores atuais da loja.");
+    }
+    return partes.join(" ");
+  }
+  // Fecha/reabre o link: repõe o carrinho salvo conferindo contra o
+  // cardápio atual (preço novo vale; item que saiu é removido).
+  function restaurarCarrinhoSalvo() {
+    carrinhoRestaurado = true;
+    if (!carrinhoSalvoBruto.length) return;
+    var resultado = montarLinhasAtuais(carrinhoSalvoBruto, produtos,
+      ingredientesPorId, loja && loja.tipoLoja, loja && loja.segmento);
+    carrinho = {};
+    resultado.linhas.forEach(function (linha) { carrinho[linha.chave] = linha; });
+    carrinhoSalvoBruto = [];
+    persistirCarrinho();
+    var aviso = avisoDeConferencia(resultado, "Seu carrinho salvo foi conferido");
+    if (aviso) mostrarAvisoCarrinho(aviso);
+  }
+  function atualizarBoxDadosSalvos() {
+    var box = $("dados-salvos-box");
+    if (!box) return;
+    box.hidden = !dadosClienteSalvos;
+    if (!dadosClienteSalvos) return;
+    var d = dadosClienteSalvos;
+    $("dados-salvos-resumo").textContent = [
+      d.nome, d.telefone,
+      d.endereco ? d.endereco + (d.bairro ? " — " + d.bairro : "") : "",
+      d.formaPagamento ? "Pagamento: " + d.formaPagamento : ""
+    ].filter(Boolean).join("  •  ");
+  }
+  // Preenche o checkout com o salvo (uma vez, na abertura). Campos
+  // continuam editáveis: alterar e concluir atualiza o salvo.
+  function aplicarDadosSalvosCliente() {
+    atualizarBoxDadosSalvos();
+    if (dadosClienteAplicados || !dadosClienteSalvos) return;
+    dadosClienteAplicados = true;
+    var d = dadosClienteSalvos;
+    if (d.nome) $("f-nome").value = d.nome;
+    if (d.telefone) $("f-telefone").value = mascararTelefone(d.telefone);
+    if (d.endereco) $("f-endereco").value = d.endereco;
+    if (d.complemento) $("f-complemento").value = d.complemento;
+    if (d.referencia) $("f-referencia").value = d.referencia;
+    if (d.bairro) {
+      for (var i = 0; i < bairros.length; i++) {
+        if (bairros[i].nome === d.bairro) {
+          $("f-bairro").value = String(i);
+          break;
+        }
+      }
+    }
+    if (d.formaPagamento) {
+      document.querySelectorAll('input[name="pagamento"]').forEach(function (radio) {
+        radio.checked = radio.value === d.formaPagamento;
+      });
+      $("campo-troco").hidden = d.formaPagamento !== "Dinheiro";
+    }
+    atualizarResumo();
+  }
+  function apagarDadosClienteSalvos() {
+    dadosClienteSalvos = null;
+    dadosClienteAplicados = true;
+    gravarLocalJson(chaveLocal("dadosCliente"), null);
+    ["f-nome", "f-telefone", "f-endereco", "f-complemento",
+     "f-referencia", "f-troco"].forEach(function (id) { $(id).value = ""; });
+    $("f-bairro").value = "";
+    document.querySelectorAll('input[name="pagamento"]').forEach(function (radio) {
+      radio.checked = false;
+    });
+    $("campo-troco").hidden = true;
+    atualizarBoxDadosSalvos();
+    atualizarResumo();
+  }
+  // Ao concluir o pedido: salva dados (sem CPF/troco) e os itens
+  // como "último pedido" para repetir depois.
+  function salvarClienteEultimoPedido(dados, linhas) {
+    dadosClienteSalvos = dadosClienteParaSalvar(dados, dadosClienteSalvos);
+    gravarLocalJson(chaveLocal("dadosCliente"), dadosClienteSalvos);
+    ultimoPedidoItens = normalizarLinhasSalvas(linhas);
+    gravarLocalJson(chaveLocal("ultimoPedido"),
+      ultimoPedidoItens.length ? ultimoPedidoItens : null);
+    repetirDispensado = false;
+    atualizarBoxDadosSalvos();
+  }
+  function repetirUltimoPedido() {
+    if (!ultimoPedidoItens.length || totalItens() > 0) return;
+    var resultado = montarLinhasAtuais(ultimoPedidoItens, produtos,
+      ingredientesPorId, loja && loja.tipoLoja, loja && loja.segmento);
+    if (!resultado.linhas.length) {
+      mostrarAvisoCarrinho("Os itens do seu último pedido não estão " +
+        "mais disponíveis nesta loja.");
+      atualizarBarraCarrinho();
+      return;
+    }
+    carrinho = {};
+    resultado.linhas.forEach(function (linha) { carrinho[linha.chave] = linha; });
+    persistirCarrinho();
+    var aviso = avisoDeConferencia(resultado, "Último pedido repetido");
+    mostrarAvisoCarrinho(aviso ||
+      "Último pedido no carrinho, com os preços atuais. Confira e altere o que quiser.");
+    renderizarProdutos();
+    atualizarBarraCarrinho();
+    if (loja && planoPermitePedidos() && lojaAbertaAgora()) {
+      mostrarErroCheckout("");
+      renderizarCheckout();
+      aplicarModosAtendimento();
+      mostrarView("view-checkout");
+    }
+  }
+  // Barra inferior Produtos | Carrinho | Pedidos + botão Repetir.
+  function atualizarNavegacaoInferior() {
+    var nav = $("nav-inferior");
+    if (!nav) return;
+    nav.hidden = !loja && !pedidosSalvos.length;
+    var qtd = totalItens();
+    var badgeCarrinho = $("nav-carrinho-badge");
+    badgeCarrinho.hidden = qtd === 0;
+    badgeCarrinho.textContent = String(qtd);
+    var emAndamento = contarEmAndamento(pedidosSalvos);
+    var badgePedidos = $("nav-pedidos-badge");
+    badgePedidos.hidden = emAndamento === 0;
+    badgePedidos.textContent = String(emAndamento);
+    var ativa = viewAtual === "view-checkout" ? "nav-carrinho"
+      : (viewAtual === "view-meu-pedido" || viewAtual === "view-confirmacao")
+        ? "nav-pedidos" : "nav-produtos";
+    ["nav-produtos", "nav-carrinho", "nav-pedidos"].forEach(function (id) {
+      $(id).classList.toggle("nav-ativa", id === ativa);
+      $(id).setAttribute("aria-pressed", id === ativa ? "true" : "false");
+    });
+    $("nav-carrinho").setAttribute("aria-label",
+      qtd ? "Carrinho, " + qtd + (qtd === 1 ? " item" : " itens") : "Carrinho");
+    $("nav-pedidos").setAttribute("aria-label",
+      emAndamento ? "Pedidos, " + emAndamento + " em andamento" : "Pedidos");
+    var repetir = $("repetir-wrap");
+    if (repetir) {
+      repetir.hidden = !(viewAtual === "view-catalogo" && loja &&
+        planoPermitePedidos() && ultimoPedidoItens.length > 0 &&
+        qtd === 0 && !repetirDispensado);
+    }
+  }
+
   // Atualiza um registro salvo sem mudar a ordem; só regrava/re-renderiza
   // se algo mudou de verdade (polling não fica redesenhando a lista).
   function atualizarPedidoSalvo(id, mudancas) {
@@ -1971,21 +2502,7 @@ window.CATALOGO_CONFIG = {
   }
 
   function atualizarAbaMeuPedido() {
-    var nav = $("abas-principais");
-    if (!nav) return;
-    nav.hidden = pedidosSalvos.length === 0;
-    var emAndamento = contarEmAndamento(pedidosSalvos);
-    var badge = $("aba-meu-pedido-badge");
-    badge.hidden = emAndamento === 0;
-    badge.textContent = String(emAndamento);
-    $("aba-meu-pedido").setAttribute("aria-label",
-      emAndamento ? "Meu pedido, " + emAndamento + " em andamento" : "Meu pedido");
-    $("aba-meu-pedido").setAttribute("aria-pressed",
-      viewAtual === "view-meu-pedido" ? "true" : "false");
-    $("aba-meu-pedido").classList.toggle("aba-ativa", viewAtual === "view-meu-pedido");
-    $("aba-cardapio").setAttribute("aria-pressed",
-      viewAtual === "view-meu-pedido" ? "false" : "true");
-    $("aba-cardapio").classList.toggle("aba-ativa", viewAtual !== "view-meu-pedido");
+    atualizarNavegacaoInferior();
   }
 
   function formatarDataHora(ms) {
@@ -3156,12 +3673,9 @@ window.CATALOGO_CONFIG = {
   }
 
   function renderizarProdutos() {
-    var busca = texto($("busca").value).toLowerCase();
+    var busca = $("busca").value;
     var visiveis = produtos.filter(function (p) {
-      if (!busca) return true;
-      return (p.nome + " " + p.descricao + " " + p.categoria + " " +
-        (p.garantia || "") + " " + (p.cores || []).join(" ") + " " +
-        (p.tamanhos || []).join(" ")).toLowerCase().indexOf(busca) >= 0;
+      return produtoCombinaBusca(p, busca);
     });
 
     // Agrupa por categoria (ordem da categoria = menor "ordem" dos itens dela).
@@ -3254,6 +3768,8 @@ window.CATALOGO_CONFIG = {
   setInterval(conferirPromocoes, 1000);
 
   function atualizarBarraCarrinho() {
+    persistirCarrinho();
+    atualizarNavegacaoInferior();
     var barra = $("cart-bar");
     var noCatalogo = !$("view-catalogo").hidden;
     var qtd = totalItens();
@@ -3616,6 +4132,8 @@ window.CATALOGO_CONFIG = {
       linha.appendChild(el("div", "checkout-item-subtotal", brl(item.subtotal)));
       container.appendChild(linha);
     });
+    persistirCarrinho();
+    atualizarNavegacaoInferior();
     atualizarResumo();
   }
 
@@ -3864,7 +4382,12 @@ window.CATALOGO_CONFIG = {
     // Guarda a referência neste navegador/loja: fechar e reabrir o
     // catálogo mantém o pedido na aba "Meu pedido" (sem login).
     salvarReferenciaLocal(pedidoId, dados, criadoEm);
+    // Dados do cliente (sem CPF) e itens ficam salvos neste celular
+    // para o próximo pedido / Repetir Último Pedido.
+    salvarClienteEultimoPedido(dados, linhasDoCarrinhoParaSalvar());
     carrinho = {};
+    persistirCarrinho();
+    mostrarAvisoCarrinho("");
     renderizarProdutos();
     mostrarConfirmacao();
   }
@@ -4284,9 +4807,35 @@ window.CATALOGO_CONFIG = {
       if (!aberta) window.location.href = whatsappUrl;
     });
     $("btn-demo-avancar").addEventListener("click", avancarDemo);
-    $("aba-meu-pedido").addEventListener("click", abrirMeuPedido);
-    $("aba-cardapio").addEventListener("click", function () {
-      if (viewAtual === "view-meu-pedido") voltarDoMeuPedido();
+    $("nav-pedidos").addEventListener("click", abrirMeuPedido);
+    $("nav-produtos").addEventListener("click", function () {
+      if (viewAtual === "view-meu-pedido") { voltarDoMeuPedido(); return; }
+      if (loja && !planoPermitePedidos()) { mostrarLojaIndisponivel(); return; }
+      if (loja) mostrarView("view-catalogo");
+    });
+    $("nav-carrinho").addEventListener("click", function () {
+      if (loja && !planoPermitePedidos()) { mostrarLojaIndisponivel(); return; }
+      if (!loja) return;
+      mostrarErroCheckout("");
+      renderizarCheckout();
+      aplicarModosAtendimento();
+      mostrarView("view-checkout");
+    });
+    $("btn-repetir-pedido").addEventListener("click", repetirUltimoPedido);
+    $("btn-repetir-fechar").addEventListener("click", function () {
+      repetirDispensado = true;
+      atualizarNavegacaoInferior();
+    });
+    $("btn-alterar-dados").addEventListener("click", function () {
+      var campo = $("f-nome");
+      campo.focus();
+      campo.select();
+      campo.scrollIntoView({ block: "center", behavior: "smooth" });
+    });
+    $("btn-apagar-dados").addEventListener("click", function () {
+      if (!window.confirm("Apagar seus dados salvos neste celular " +
+          "(nome, número e endereço) para esta loja?")) return;
+      apagarDadosClienteSalvos();
     });
     $("btn-meu-pedido-voltar").addEventListener("click", voltarDoMeuPedido);
     $("btn-limpar-concluidos").addEventListener("click", function () {
@@ -4339,6 +4888,8 @@ window.CATALOGO_CONFIG = {
   function abrirCatalogo() {
     aplicarCabecalho();
     preencherBairros();
+    restaurarCarrinhoSalvo();
+    aplicarDadosSalvosCliente();
     aplicarModosAtendimento(); // seletor conforme o modo da loja
     renderizarProdutos();
     if (viewAtual === "view-meu-pedido") {
@@ -4356,6 +4907,7 @@ window.CATALOGO_CONFIG = {
       $("demo-banner").hidden = false;
       dadosDemo();
       carregarPedidosSalvos(); // chave própria da demonstração
+      carregarDadosLocaisCliente();
       if (!planoPermitePedidos()) { mostrarLojaIndisponivel(); return; }
       abrirCatalogo();
       return;
@@ -4376,6 +4928,7 @@ window.CATALOGO_CONFIG = {
     // Pedidos salvos desta loja já aparecem na aba, mesmo enquanto o
     // catálogo carrega (ou se a loja estiver fechada/indisponível).
     carregarPedidosSalvos();
+    carregarDadosLocaisCliente();
     mostrarMensagem("Carregando catálogo…", "Só um instante.", { carregando: true });
 
     buscarDocumento("slugs/" + slug).then(function (slugDoc) {
@@ -4466,6 +5019,7 @@ window.CATALOGO_CONFIG = {
   window.__meuPedidoLogic = MeuPedidoLogic;
   window.__personalizacaoLogic = PersonalizacaoLogic;
   window.__horarioLogic = HorarioLogic;
+  window.__clienteLogic = ClienteLogic;
 
   if (document.readyState === "loading") {
     document.addEventListener("DOMContentLoaded", iniciar);
