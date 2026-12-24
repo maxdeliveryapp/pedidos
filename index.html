@@ -700,6 +700,68 @@ body[data-tema="escuro"] .produto-estoque-esgotado { color: #fca5a5; }
 }
 .qtd-btn:disabled, .btn-adicionar:disabled { opacity: .45; cursor: not-allowed; }
 
+/* ---------- cupom / pedido mínimo / entrega grátis / avaliação ---------- */
+.aviso-info { background: var(--accent-soft); color: var(--accent-dark); }
+body[data-tema="escuro"] .aviso-info { color: var(--accent); }
+.cupom-linha { display: flex; gap: .6rem; align-items: flex-end; flex-wrap: wrap; }
+.cupom-campo { flex: 1 1 10rem; margin-bottom: 0; }
+.cupom-campo input { text-transform: uppercase; letter-spacing: .04em; }
+.cupom-btn { flex: 0 0 auto; min-height: 48px; }
+.cupom-btn-remover { border-color: var(--erro); color: var(--erro); }
+.cupom-aplicado {
+  margin: .8rem 0 0; font-weight: 800; color: var(--ok);
+  background: var(--ok-soft); border-radius: 10px; padding: .65rem .85rem;
+}
+.cupom-aplicado[hidden], .cupom-mensagem[hidden], .cupom-dica-demo[hidden] { display: none; }
+.cupom-mensagem { margin: .7rem 0 0; font-weight: 600; }
+.cupom-mensagem-ok { color: var(--ok); }
+body[data-tema="escuro"] .cupom-mensagem-ok { color: #86efac; }
+.cupom-mensagem-erro { color: var(--erro); }
+body[data-tema="escuro"] .cupom-mensagem-erro { color: #fca5a5; }
+.cupom-dica-demo { margin: .7rem 0 0; font-size: .88rem; }
+.resumo-desconto dt, .resumo-desconto dd { color: var(--ok); font-weight: 700; }
+body[data-tema="escuro"] .resumo-desconto dt,
+body[data-tema="escuro"] .resumo-desconto dd { color: #86efac; }
+.resumo-regra {
+  margin: .2rem 0 .8rem; font-weight: 600; font-size: .95rem;
+  border-radius: 10px; padding: .65rem .85rem;
+  background: var(--accent-soft); color: var(--accent-dark);
+}
+body[data-tema="escuro"] .resumo-regra { color: var(--accent); }
+.resumo-regra[hidden] { display: none; }
+.resumo-regra-bloqueio { background: var(--erro-soft); color: var(--erro); }
+body[data-tema="escuro"] .resumo-regra-bloqueio { color: #fca5a5; }
+.resumo-regra-ok { background: var(--ok-soft); color: var(--ok); }
+body[data-tema="escuro"] .resumo-regra-ok { color: #86efac; }
+.cart-bar-gratis { color: var(--ok); font-weight: 700; font-size: .8rem; }
+body[data-tema="escuro"] .cart-bar-gratis { color: #86efac; }
+.cart-bar-gratis[hidden] { display: none; }
+.meu-pedido-valores { margin: .8rem 0 0; border-top: 1px solid var(--border); padding-top: .4rem; }
+.avaliacao-box {
+  margin-top: .9rem; border: 1.5px dashed var(--accent);
+  background: var(--accent-soft); border-radius: var(--radius);
+  padding: .9rem 1rem;
+}
+.avaliacao-titulo { margin: 0; font-weight: 800; color: var(--accent-dark); }
+body[data-tema="escuro"] .avaliacao-titulo { color: var(--accent); }
+.avaliacao-estrelas { display: flex; gap: .25rem; margin: .45rem 0 .2rem; }
+.avaliacao-estrela {
+  border: 0; background: transparent; cursor: pointer;
+  font-size: 2.2rem; line-height: 1; padding: .15rem .3rem;
+  color: var(--muted);
+}
+.avaliacao-estrela-ativa { color: #f59e0b; }
+.avaliacao-estrela:disabled { cursor: not-allowed; opacity: .6; }
+.avaliacao-estrelas-feita {
+  margin: .35rem 0 0; font-size: 1.5rem; font-weight: 800; color: #f59e0b;
+}
+.avaliacao-comentario-feito { margin: .35rem 0 0; overflow-wrap: anywhere; }
+.avaliacao-campo { margin: .5rem 0 .7rem; }
+.avaliacao-erro { margin: 0 0 .7rem; }
+.avaliacao-enviar:disabled { background: #d6d3d1; cursor: not-allowed; }
+body[data-tema="escuro"] .avaliacao-enviar:disabled { background: #475569; color: #e2e8f0; }
+.avaliacao-demo-nota { margin: .55rem 0 0; font-size: .85rem; }
+
 </style>
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ccircle cx='50' cy='50' r='46' fill='%23c2410c'/%3E%3Ctext x='50' y='66' font-size='52' text-anchor='middle' fill='white' font-family='sans-serif' font-weight='bold'%3EC%3C/text%3E%3C/svg%3E">
 </head>
@@ -756,6 +818,9 @@ body[data-tema="escuro"] .produto-estoque-esgotado { color: #fca5a5; }
     <!-- Estado: catálogo -->
     <section id="view-catalogo" class="view" hidden>
       <div id="aviso-fechado" class="aviso aviso-fechado" hidden role="alert"></div>
+      <!-- Pedido mínimo / entrega grátis da loja (app.js mostra só
+           quando o lojista ativou; regra sobre itens após o cupom). -->
+      <div id="aviso-minimo-gratis" class="aviso aviso-info" hidden></div>
 
       <div class="busca-wrap">
         <label class="sr-only" for="busca">Buscar por produtos ou categorias</label>
@@ -891,13 +956,40 @@ body[data-tema="escuro"] .produto-estoque-esgotado { color: #fca5a5; }
           </div>
         </div>
 
+        <!-- Cupom de desconto: o catálogo busca só o documento
+             cupons/{loja}__{CODIGO} (nunca lista cupons). -->
+        <div class="card" id="card-cupom">
+          <h3>Cupom de desconto</h3>
+          <div class="cupom-linha">
+            <div class="campo cupom-campo">
+              <label for="f-cupom">Código do cupom</label>
+              <input id="f-cupom" name="cupom" type="text" autocomplete="off"
+                     autocapitalize="characters" spellcheck="false"
+                     maxlength="30" placeholder="Ex.: BEMVINDO10">
+            </div>
+            <button type="button" id="btn-cupom-aplicar" class="btn-secundario cupom-btn">Aplicar</button>
+            <button type="button" id="btn-cupom-remover" class="btn-secundario cupom-btn cupom-btn-remover" hidden>Remover</button>
+          </div>
+          <p id="cupom-aplicado" class="cupom-aplicado" hidden></p>
+          <p id="cupom-mensagem" class="cupom-mensagem" role="status" aria-live="polite" hidden></p>
+          <p id="cupom-dica-demo" class="muted cupom-dica-demo" hidden>
+            Demonstração: teste <strong>BEMVINDO10</strong> (10% de desconto)
+            ou <strong>MENOS5</strong> (R$ 5,00 em pedidos a partir de R$ 30,00).
+          </p>
+        </div>
+
         <div class="card resumo">
           <h3>Resumo</h3>
           <dl class="resumo-linhas">
             <div><dt>Subtotal</dt><dd id="resumo-subtotal">R$ 0,00</dd></div>
-            <div id="resumo-taxa-linha"><dt>Taxa de entrega</dt><dd id="resumo-taxa">—</dd></div>
+            <div id="resumo-desconto-linha" class="resumo-desconto" hidden>
+              <dt id="resumo-desconto-rotulo">Cupom</dt><dd id="resumo-desconto">− R$ 0,00</dd>
+            </div>
+            <div id="resumo-taxa-linha"><dt id="resumo-taxa-rotulo">Taxa de entrega</dt><dd id="resumo-taxa">—</dd></div>
             <div class="resumo-total"><dt>Total</dt><dd id="resumo-total">R$ 0,00</dd></div>
           </dl>
+          <p id="resumo-minimo" class="resumo-regra" role="status" hidden></p>
+          <p id="resumo-gratis" class="resumo-regra resumo-gratis" role="status" hidden></p>
           <p id="checkout-erro" class="erro" role="alert" hidden></p>
           <button type="submit" id="btn-enviar" class="btn-primario">Enviar pedido</button>
         </div>
@@ -931,6 +1023,11 @@ body[data-tema="escuro"] .produto-estoque-esgotado { color: #fca5a5; }
         </div>
 
         <dl class="resumo-linhas confirmacao-resumo">
+          <div id="conf-subtotal-linha" hidden><dt>Subtotal</dt><dd id="conf-subtotal">—</dd></div>
+          <div id="conf-desconto-linha" class="resumo-desconto" hidden>
+            <dt id="conf-desconto-rotulo">Cupom</dt><dd id="conf-desconto">—</dd>
+          </div>
+          <div id="conf-taxa-linha" hidden><dt id="conf-taxa-rotulo">Taxa de entrega</dt><dd id="conf-taxa">—</dd></div>
           <div><dt>Total</dt><dd id="conf-total">—</dd></div>
           <div><dt>Pagamento</dt><dd id="conf-pagamento">—</dd></div>
           <div id="conf-troco-linha" hidden><dt>Troco para</dt><dd id="conf-troco">—</dd></div>
@@ -1022,6 +1119,7 @@ body[data-tema="escuro"] .produto-estoque-esgotado { color: #fca5a5; }
     <div class="cart-bar-info" aria-live="polite">
       <span id="cart-bar-qtd">0 itens</span>
       <strong id="cart-bar-total">R$ 0,00</strong>
+      <span id="cart-bar-gratis" class="cart-bar-gratis" hidden></span>
     </div>
     <button type="button" id="btn-finalizar" class="btn-primario btn-cart">Ver carrinho e finalizar</button>
   </div>
@@ -1098,6 +1196,12 @@ window.CATALOGO_CONFIG = {
    Pedido": localStorage por loja (demo com chave própria), sem
    CPF; navegação inferior Produtos | Carrinho | Pedidos e busca
    por produtos/categorias sem acento.
+   Cupom de desconto (busca só cupons/{loja}__{CODIGO}, nunca lista),
+   pedido mínimo de entrega e entrega grátis por valor (lojista
+   ativa/desativa em catalogos; base = subtotal - desconto, antes da
+   taxa; retirada nunca bloqueada) e avaliação 1..5 do pedido
+   entregue/retirado em Meu pedido (uma vez). Ver bloco puro
+   CUPOM-MINIMO-AVALIACAO-LOGIC.
    Modo demonstração: config.js com placeholder OU ?demo=1 na URL
    (?demo=1&plano=vencido pré-visualiza a tela de loja indisponível;
    ?demo=1&horario=fechada pré-visualiza a loja fechada pelo horário,
@@ -1221,6 +1325,8 @@ window.CATALOGO_CONFIG = {
   /* ---------------- estado ---------------- */
   var loja = null;          // {id, nome, descricao, endereco, telefone, slug, aberto, pixChave, catalogoAtivo,
                             //  tipoLoja, segmento, modosAtendimento,
+                            //  pedidoMinimoAtivo, pedidoMinimoEntrega,
+                            //  entregaGratisAtiva, entregaGratisValor,
                             //  horarioAutomatico, horariosFuncionamento,
                             //  horarioManualAberto, horarioManualAteMillis,
                             //  planoStatus, planoVencimentoMillis, trialFimMillis} (plano: uso interno, nunca exibido)
@@ -1265,12 +1371,260 @@ window.CATALOGO_CONFIG = {
   var meuPedidoBuscando = false;
   var meuPedidoErroRede = false;
   var meuPedidoUltimaAtualizacao = 0;
+  // Cupom aplicado neste checkout (snapshot conferido no servidor;
+  // desconto recalculado quando o carrinho muda). Ver bloco puro abaixo.
+  var cupomAplicado = null; // {codigo,tipo,valor,pedidoMinimo,validadeMillis,limiteUsos,usos,desconto}
+  var cupomMensagem = "";
+  var cupomMensagemTipo = ""; // "ok" | "erro" | "info"
+  var cupomBuscando = false;
+  var cuponsDemo = null; // mapa código -> cupom fictício (só demonstração)
+  // Avaliação em Meu pedido: seleção por pedido, preservada entre
+  // re-renderizações do polling. {nota, texto, erro, enviando}
+  var avaliacaoSelecao = {};
 
   // passo (1..6) da barrinha de progresso para cada status
   var STATUS_PASSO = {
     novo: 2, aguardando: 1, aceito: 2, em_preparo: 3, pronto: 4,
     enviado_motoboy: 5, aceita: 5, a_caminho: 5, entregue: 6
   };
+
+  /* ============================================================
+     CUPOM-MINIMO-AVALIACAO-LOGIC:START
+     Lógica pura de cupom de desconto, pedido mínimo de entrega,
+     entrega grátis por valor e avaliação do pedido (sem DOM/rede,
+     extraível para teste em Node). Esquema combinado entre frentes:
+       - cupons/{estabelecimentoId}__{CODIGO}: estabelecimentoId,
+         codigo, tipo ('percentual'|'fixo'), valor, pedidoMinimo,
+         validadeMillis (0 = sem validade; válido ATÉ esse instante),
+         limiteUsos (0 = ilimitado), usos, ativo, createdAtMillis,
+         updatedAtMillis. Código [A-Z0-9_-]{3,30}. O catálogo busca
+         só por ID, nunca lista cupons.
+       - comanda: cupomCodigo ('' sem cupom), cupomDesconto (>= 0),
+         entregaGratis (bool); total = subtotal - cupomDesconto +
+         taxaEntrega; valorPedido = subtotal.
+       - loja pública (catalogos): pedidoMinimoAtivo (bool),
+         pedidoMinimoEntrega, entregaGratisAtiva (bool),
+         entregaGratisValor. Legado sem o "ativo" = desativado,
+         mesmo se houver valor gravado.
+       - avaliação na comanda: avaliacaoNota (inteiro 1..5),
+         avaliacaoTexto (<= 300), avaliacaoEmMillis.
+     Bases: o pedidoMinimo DO CUPOM vale sobre o subtotal dos itens;
+     o pedido mínimo de entrega e a entrega grátis valem sobre
+     (subtotal - desconto do cupom), antes da taxa. Retirada nunca é
+     bloqueada pelo mínimo e nunca mostra falta p/ entrega grátis.
+     ============================================================ */
+  function cpTexto(v, limite) {
+    return (typeof v === "string" ? v.trim() : "").slice(0, limite || 200);
+  }
+  function cpNum(v) {
+    var n = typeof v === "number" ? v : parseFloat(v);
+    return isFinite(n) ? n : 0;
+  }
+  function cpArredondar(v) {
+    return Math.round((cpNum(v) + Number.EPSILON) * 100) / 100;
+  }
+  var cpFmtMoeda = (typeof Intl !== "undefined")
+    ? new Intl.NumberFormat("pt-BR", { style: "currency", currency: "BRL" })
+    : null;
+  function cpBrl(v) {
+    var n = isFinite(v) ? v : 0;
+    return cpFmtMoeda ? cpFmtMoeda.format(n)
+      : "R$ " + n.toFixed(2).replace(".", ",");
+  }
+
+  // Normaliza o que o cliente digitou: sem espaços, maiúsculas.
+  function normalizarCodigoCupom(v) {
+    return String(v == null ? "" : v).replace(/\s+/g, "").toUpperCase();
+  }
+  function codigoCupomValido(codigo) {
+    return /^[A-Z0-9_-]{3,30}$/.test(normalizarCodigoCupom(codigo));
+  }
+  function idDocumentoCupom(estabelecimentoId, codigo) {
+    return cpTexto(estabelecimentoId, 128) + "__" + normalizarCodigoCupom(codigo);
+  }
+
+  // Snapshot normalizado do documento do cupom (ou null se o
+  // documento não tem cara de cupom). Não decide validade: quem
+  // decide é validarCupom, com mensagens claras por motivo.
+  function normalizarCupom(bruto) {
+    if (!bruto || typeof bruto !== "object") return null;
+    var codigo = normalizarCodigoCupom(bruto.codigo);
+    if (!codigoCupomValido(codigo)) return null;
+    var tipo = cpTexto(bruto.tipo, 20).toLowerCase();
+    return {
+      estabelecimentoId: cpTexto(bruto.estabelecimentoId, 128),
+      codigo: codigo,
+      tipo: tipo === "percentual" || tipo === "fixo" ? tipo : "",
+      valor: Math.max(0, cpArredondar(bruto.valor)),
+      pedidoMinimo: Math.max(0, cpArredondar(bruto.pedidoMinimo)),
+      validadeMillis: Math.max(0, Math.floor(cpNum(bruto.validadeMillis))),
+      limiteUsos: Math.max(0, Math.floor(cpNum(bruto.limiteUsos))),
+      usos: Math.max(0, Math.floor(cpNum(bruto.usos))),
+      ativo: bruto.ativo === true
+    };
+  }
+
+  // Desconto sobre o subtotal dos itens: percentual ou fixo,
+  // arredondado a 2 casas, com teto = subtotal (total nunca fica
+  // negativo por causa do cupom).
+  function calcularDescontoCupom(cupom, subtotal) {
+    var base = Math.max(0, cpArredondar(subtotal));
+    if (!cupom || base <= 0) return 0;
+    var bruto = cupom.tipo === "percentual"
+      ? base * cpNum(cupom.valor) / 100
+      : cupom.tipo === "fixo" ? cpNum(cupom.valor) : 0;
+    return Math.min(base, Math.max(0, cpArredondar(bruto)));
+  }
+
+  // Valida o cupom para esta loja/subtotal/instante. Retorna
+  // {ok, motivo, mensagem, desconto, cupom}. Motivos: formato,
+  // inexistente, outra_loja, inativo, vencido, limite, minimo,
+  // invalido. pedidoMinimo do cupom é sobre o subtotal dos itens.
+  function validarCupom(bruto, opcoes) {
+    opcoes = opcoes || {};
+    var codigo = normalizarCodigoCupom(opcoes.codigo);
+    var subtotal = Math.max(0, cpArredondar(opcoes.subtotal));
+    var agora = cpNum(opcoes.agora) || Date.now();
+    function falha(motivo, mensagem) {
+      return { ok: false, motivo: motivo, mensagem: mensagem,
+        desconto: 0, cupom: null };
+    }
+    if (!codigoCupomValido(codigo)) {
+      return falha("formato",
+        "Código de cupom inválido. Use de 3 a 30 letras, números, hífen ou underline.");
+    }
+    var cupom = normalizarCupom(bruto);
+    if (!cupom) {
+      return falha("inexistente",
+        "Cupom " + codigo + " não encontrado. Confira o código e tente de novo.");
+    }
+    if (cupom.codigo !== codigo ||
+        cupom.estabelecimentoId !== cpTexto(opcoes.estabelecimentoId, 128)) {
+      return falha("outra_loja",
+        "Cupom " + codigo + " não encontrado para esta loja.");
+    }
+    if (!cupom.ativo) {
+      return falha("inativo", "O cupom " + codigo + " está desativado.");
+    }
+    if (cupom.validadeMillis > 0 && agora > cupom.validadeMillis) {
+      return falha("vencido", "O cupom " + codigo + " já venceu.");
+    }
+    if (cupom.limiteUsos > 0 && cupom.usos >= cupom.limiteUsos) {
+      return falha("limite",
+        "O cupom " + codigo + " já atingiu o limite de usos.");
+    }
+    if (!cupom.tipo || !(cupom.valor > 0)) {
+      return falha("invalido",
+        "O cupom " + codigo + " está inválido. Fale com a loja.");
+    }
+    if (cupom.pedidoMinimo > 0 && subtotal < cupom.pedidoMinimo) {
+      return falha("minimo",
+        "O cupom " + codigo + " vale para pedidos a partir de " +
+        cpBrl(cupom.pedidoMinimo) + " em itens. Faltam " +
+        cpBrl(cpArredondar(cupom.pedidoMinimo - subtotal)) + ".");
+    }
+    var desconto = calcularDescontoCupom(cupom, subtotal);
+    return {
+      ok: true, motivo: "", desconto: desconto, cupom: cupom,
+      mensagem: "Cupom " + codigo + " aplicado: desconto de " +
+        cpBrl(desconto) + "."
+    };
+  }
+
+  // Pedido mínimo de entrega: só vale com pedidoMinimoAtivo=true e
+  // valor > 0 (legado sem o ativo = desativado, mesmo com valor).
+  function pedidoMinimoEntregaDaLoja(loja) {
+    if (!loja || loja.pedidoMinimoAtivo !== true) return 0;
+    var valor = cpArredondar(loja.pedidoMinimoEntrega);
+    return valor > 0 ? valor : 0;
+  }
+  // Entrega grátis por valor: idem, só com entregaGratisAtiva=true.
+  function entregaGratisValorDaLoja(loja) {
+    if (!loja || loja.entregaGratisAtiva !== true) return 0;
+    var valor = cpArredondar(loja.entregaGratisValor);
+    return valor > 0 ? valor : 0;
+  }
+
+  // Totais do pedido com cupom + mínimo + entrega grátis.
+  // entrada: {loja, subtotal, desconto, taxaEntrega (do bairro),
+  //           tipoEntrega ('entrega'|'retirada')}
+  // Base do mínimo e da gratuidade: subtotal - desconto, antes da
+  // taxa. Retirada: taxa 0, sem bloqueio e sem falta p/ grátis.
+  function calcularTotaisPedido(entrada) {
+    entrada = entrada || {};
+    var subtotal = Math.max(0, cpArredondar(entrada.subtotal));
+    var desconto = Math.min(subtotal,
+      Math.max(0, cpArredondar(entrada.desconto)));
+    var base = cpArredondar(subtotal - desconto);
+    var retirada = entrada.tipoEntrega === "retirada";
+    var minimo = pedidoMinimoEntregaDaLoja(entrada.loja);
+    var faltaMinimo = (!retirada && minimo > 0 && base < minimo)
+      ? cpArredondar(minimo - base) : 0;
+    var gratisValor = entregaGratisValorDaLoja(entrada.loja);
+    var entregaGratis = !retirada && gratisValor > 0 && base >= gratisValor;
+    var faltaGratis = (!retirada && gratisValor > 0 && !entregaGratis)
+      ? cpArredondar(gratisValor - base) : 0;
+    var taxa = retirada || entregaGratis
+      ? 0 : Math.max(0, cpArredondar(entrada.taxaEntrega));
+    return {
+      subtotal: subtotal,
+      desconto: desconto,
+      base: base,
+      tipoEntrega: retirada ? "retirada" : "entrega",
+      pedidoMinimo: minimo,
+      faltaPedidoMinimo: faltaMinimo,
+      bloqueiaPedidoMinimo: faltaMinimo > 0,
+      entregaGratisValor: gratisValor,
+      entregaGratis: entregaGratis,
+      faltaEntregaGratis: faltaGratis,
+      taxaEntrega: taxa,
+      total: Math.max(0, cpArredondar(base + taxa))
+    };
+  }
+
+  // Avaliação: nota inteira 1..5 e comentário opcional de até 300
+  // caracteres (acima disso, corta — a tela já limita com maxlength).
+  function normalizarAvaliacao(nota, textoAvaliacao) {
+    var n = typeof nota === "number" ? nota : parseFloat(nota);
+    var textoLimpo = cpTexto(textoAvaliacao, 300);
+    if (!isFinite(n) || Math.floor(n) !== n || n < 1 || n > 5) {
+      return { ok: false, nota: 0, texto: textoLimpo,
+        erro: "Toque nas estrelas para escolher uma nota de 1 a 5." };
+    }
+    return { ok: true, nota: n, texto: textoLimpo, erro: "" };
+  }
+  function notaAvaliacaoValida(nota) {
+    return normalizarAvaliacao(nota, "").ok;
+  }
+  // Só avalia pedido entregue/retirado (status entregue), uma vez.
+  function podeAvaliarPedido(pedido) {
+    return !!pedido && !pedido.naoEncontrado &&
+      cpTexto(pedido.status, 40).toLowerCase() === "entregue" &&
+      !notaAvaliacaoValida(pedido.avaliacaoNota);
+  }
+  function textoEstrelas(nota) {
+    var n = notaAvaliacaoValida(nota) ? Math.floor(cpNum(nota)) : 0;
+    var out = "";
+    for (var i = 1; i <= 5; i++) out += i <= n ? "★" : "☆";
+    return out;
+  }
+
+  var CupomMinimoAvaliacaoLogic = {
+    normalizarCodigoCupom: normalizarCodigoCupom,
+    codigoCupomValido: codigoCupomValido,
+    idDocumentoCupom: idDocumentoCupom,
+    normalizarCupom: normalizarCupom,
+    calcularDescontoCupom: calcularDescontoCupom,
+    validarCupom: validarCupom,
+    pedidoMinimoEntregaDaLoja: pedidoMinimoEntregaDaLoja,
+    entregaGratisValorDaLoja: entregaGratisValorDaLoja,
+    calcularTotaisPedido: calcularTotaisPedido,
+    normalizarAvaliacao: normalizarAvaliacao,
+    notaAvaliacaoValida: notaAvaliacaoValida,
+    podeAvaliarPedido: podeAvaliarPedido,
+    textoEstrelas: textoEstrelas
+  };
+  /* CUPOM-MINIMO-AVALIACAO-LOGIC:END */
 
   /* ============================================================
      MEU-PEDIDO-LOGIC:START
@@ -1368,6 +1722,23 @@ window.CATALOGO_CONFIG = {
       lojaNome: mpTexto(bruto.lojaNome, 120),
       lojaSlug: mpTexto(bruto.lojaSlug, 120),
       total: Math.max(0, Math.round(mpNum(bruto.total) * 100) / 100),
+      // Discriminado (cupom/taxa/grátis): pedido antigo sem os
+      // campos fica null e a tela mostra só o total, como antes.
+      subtotal: bruto.subtotal == null ? null
+        : Math.max(0, Math.round(mpNum(bruto.subtotal) * 100) / 100),
+      cupomCodigo: codigoCupomValido(bruto.cupomCodigo)
+        ? normalizarCodigoCupom(bruto.cupomCodigo) : "",
+      cupomDesconto: Math.max(0,
+        Math.round(mpNum(bruto.cupomDesconto) * 100) / 100),
+      taxaEntrega: bruto.taxaEntrega == null ? null
+        : Math.max(0, Math.round(mpNum(bruto.taxaEntrega) * 100) / 100),
+      entregaGratis: bruto.entregaGratis === true,
+      // Avaliação já feita (uma vez): nota 1..5 ou 0 = sem avaliação.
+      avaliacaoNota: notaAvaliacaoValida(bruto.avaliacaoNota)
+        ? Math.floor(mpNum(bruto.avaliacaoNota)) : 0,
+      avaliacaoTexto: mpTexto(bruto.avaliacaoTexto, 300),
+      avaliacaoEmMillis: Math.max(0,
+        Math.floor(mpNum(bruto.avaliacaoEmMillis))),
       // 500: linha personalizada (sem X, +extra R$…) pode ser longa.
       itens: itensBrutos.map(function (linha) { return mpTexto(linha, 500); })
         .filter(Boolean).slice(0, 30),
@@ -2325,6 +2696,50 @@ window.CATALOGO_CONFIG = {
     } catch (e) { return false; }
   }
 
+  // Demonstração: na primeira abertura, semeia em Meu pedido um
+  // pedido entregue avaliável (com cupom + entrega grátis) e um já
+  // avaliado, para o lojista ver a avaliação sem precisar pedir.
+  // A marca em localStorage impede ressemear depois de remover.
+  function semearDemoMeuPedido() {
+    if (!DEMO || lerLocalJson(chaveLocal("demoMeuPedidoSemeado"))) return;
+    gravarLocalJson(chaveLocal("demoMeuPedidoSemeado"), true);
+    var agora = Date.now();
+    pedidosSalvos = adicionarPedidoSalvo(pedidosSalvos, {
+      id: "demo-avaliado",
+      codigo: codigoPedidoNumerico("demo-avaliado"),
+      criadoEm: agora - 2 * 24 * 3600000,
+      tipoEntrega: "entrega",
+      lojaNome: loja ? loja.nome : "Loja (demonstração)",
+      lojaSlug: "demo",
+      subtotal: 43.8, cupomCodigo: "", cupomDesconto: 0,
+      taxaEntrega: 5, entregaGratis: false, total: 48.8,
+      itens: ["1x Pizza Marguerita — R$ 43,80 (demonstração)"],
+      status: "entregue",
+      concluidoEm: agora - 2 * 24 * 3600000 + 3600000,
+      atualizadoEm: agora,
+      avaliacaoNota: 5,
+      avaliacaoTexto: "Chegou quentinho, muito bom! (demonstração)",
+      avaliacaoEmMillis: agora - 2 * 24 * 3600000 + 3700000
+    }, agora);
+    pedidosSalvos = adicionarPedidoSalvo(pedidosSalvos, {
+      id: "demo-avaliavel",
+      codigo: codigoPedidoNumerico("demo-avaliavel"),
+      criadoEm: agora - 3600000,
+      tipoEntrega: "entrega",
+      lojaNome: loja ? loja.nome : "Loja (demonstração)",
+      lojaSlug: "demo",
+      subtotal: 69.7, cupomCodigo: "BEMVINDO10", cupomDesconto: 6.97,
+      taxaEntrega: 0, entregaGratis: true, total: 62.73,
+      itens: ["2x X-Burger da Casa — R$ 39,80 (demonstração)",
+        "1x Batata Frita Grande — R$ 18,00 (demonstração)",
+        "1x Pudim de Leite — R$ 11,90 (demonstração)"],
+      status: "entregue",
+      concluidoEm: agora - 1800000,
+      atualizadoEm: agora
+    }, agora);
+    persistirPedidosSalvos();
+  }
+
   function carregarPedidosSalvos() {
     chavePedidosAtual = chaveMeusPedidos(slugChavePedidos(), DEMO);
     pedidosSalvos = [];
@@ -2335,6 +2750,7 @@ window.CATALOGO_CONFIG = {
       } catch (e) { pedidosSalvos = []; }
       persistirPedidosSalvos(); // grava já limpo (expirados/limite)
     }
+    semearDemoMeuPedido();
     atualizarAbaMeuPedido();
     renderizarMeuPedido();
   }
@@ -2641,6 +3057,160 @@ window.CATALOGO_CONFIG = {
     }
   }
 
+  // Bloco de avaliação de um pedido entregue/retirado: já avaliado
+  // mostra a nota; sem avaliação, 1..5 estrelas tocáveis +
+  // comentário opcional curto + Enviar (uma vez só).
+  function blocoAvaliacaoPedido(p) {
+    var box = el("div", "avaliacao-box");
+    if (notaAvaliacaoValida(p.avaliacaoNota)) {
+      box.appendChild(el("p", "avaliacao-titulo", "Sua avaliação"));
+      box.appendChild(el("p", "avaliacao-estrelas-feita",
+        textoEstrelas(p.avaliacaoNota) + "  " + p.avaliacaoNota + "/5"));
+      if (p.avaliacaoTexto) {
+        box.appendChild(el("p", "avaliacao-comentario-feito",
+          "“" + p.avaliacaoTexto + "”"));
+      }
+      return box;
+    }
+    var selecao = avaliacaoSelecao[p.id] ||
+      (avaliacaoSelecao[p.id] = { nota: 0, texto: "", erro: "", enviando: false });
+    box.appendChild(el("p", "avaliacao-titulo",
+      p.tipoEntrega === "retirada"
+        ? "Como foi seu pedido? Avalie a loja:"
+        : "Como foi a entrega? Avalie seu pedido:"));
+    var estrelas = el("div", "avaliacao-estrelas");
+    estrelas.setAttribute("role", "radiogroup");
+    estrelas.setAttribute("aria-label", "Nota de 1 a 5 estrelas");
+    for (var i = 1; i <= 5; i++) {
+      (function (nota) {
+        var btn = el("button", "avaliacao-estrela" +
+          (nota <= selecao.nota ? " avaliacao-estrela-ativa" : ""),
+          nota <= selecao.nota ? "★" : "☆");
+        btn.type = "button";
+        btn.disabled = selecao.enviando;
+        btn.setAttribute("role", "radio");
+        btn.setAttribute("aria-checked", nota === selecao.nota ? "true" : "false");
+        btn.setAttribute("aria-label",
+          nota + (nota === 1 ? " estrela" : " estrelas"));
+        btn.addEventListener("click", function () {
+          selecao.nota = nota;
+          selecao.erro = "";
+          renderizarMeuPedido();
+        });
+        estrelas.appendChild(btn);
+      })(i);
+    }
+    box.appendChild(estrelas);
+    var campo = el("div", "campo avaliacao-campo");
+    var rotulo = el("label", "", "Comentário (opcional)");
+    rotulo.htmlFor = "avaliacao-texto-" + p.id;
+    var area = document.createElement("textarea");
+    area.id = "avaliacao-texto-" + p.id;
+    area.rows = 2;
+    area.maxLength = 300;
+    area.placeholder = "Conte rapidinho como foi (até 300 caracteres)";
+    area.value = selecao.texto;
+    area.disabled = selecao.enviando;
+    area.addEventListener("input", function () {
+      selecao.texto = area.value.slice(0, 300);
+    });
+    campo.appendChild(rotulo);
+    campo.appendChild(area);
+    box.appendChild(campo);
+    if (selecao.erro) {
+      box.appendChild(el("p", "erro avaliacao-erro", selecao.erro));
+    }
+    var btnEnviar = el("button", "btn-primario avaliacao-enviar",
+      selecao.enviando ? "Enviando avaliação…" : "Enviar avaliação");
+    btnEnviar.type = "button";
+    btnEnviar.disabled = selecao.enviando || !notaAvaliacaoValida(selecao.nota);
+    btnEnviar.addEventListener("click", function () {
+      enviarAvaliacaoPedido(p.id);
+    });
+    box.appendChild(btnEnviar);
+    if (DEMO) {
+      box.appendChild(el("p", "muted avaliacao-demo-nota",
+        "Demonstração: a avaliação fica só neste aparelho."));
+    }
+    return box;
+  }
+
+  // Envia a avaliação (uma vez): confere a comanda antes (se já
+  // tiver nota, mostra a existente e não reavalia) e grava SÓ
+  // avaliacaoNota/avaliacaoTexto/avaliacaoEmMillis, com precondition
+  // updateTime. Falha de rede mantém a seleção para tentar de novo.
+  function enviarAvaliacaoPedido(pedidoId) {
+    var selecao = avaliacaoSelecao[pedidoId];
+    var pedido = pedidosSalvos.filter(function (p) {
+      return p.id === pedidoId;
+    })[0];
+    if (!selecao || !pedido || selecao.enviando) return;
+    var conferencia = normalizarAvaliacao(selecao.nota, selecao.texto);
+    if (!conferencia.ok) {
+      selecao.erro = conferencia.erro;
+      renderizarMeuPedido();
+      return;
+    }
+    var agora = Date.now();
+    function concluir(nota, textoAvaliacao, emMillis) {
+      delete avaliacaoSelecao[pedidoId];
+      atualizarPedidoSalvo(pedidoId, {
+        avaliacaoNota: nota,
+        avaliacaoTexto: textoAvaliacao,
+        avaliacaoEmMillis: emMillis
+      });
+      renderizarMeuPedido();
+    }
+    if (DEMO) {
+      concluir(conferencia.nota, conferencia.texto, agora);
+      return;
+    }
+    selecao.enviando = true;
+    selecao.erro = "";
+    renderizarMeuPedido();
+    buscarDocumento("comandas/" + pedidoId).then(function (doc) {
+      if (!doc) throw new Error("Pedido não encontrado");
+      if (notaAvaliacaoValida(doc.avaliacaoNota)) {
+        concluir(Math.floor(num(doc.avaliacaoNota)),
+          texto(doc.avaliacaoTexto).slice(0, 300),
+          Math.floor(num(doc.avaliacaoEmMillis)) || agora);
+        return null;
+      }
+      if (texto(doc.status).toLowerCase() !== "entregue") {
+        atualizarPedidoSalvo(pedidoId, {
+          status: texto(doc.status).toLowerCase() || pedido.status
+        });
+        throw new Error("Pedido ainda não entregue");
+      }
+      return patchDocumento("comandas/" + pedidoId, {
+        avaliacaoNota: vInt(conferencia.nota),
+        avaliacaoTexto: vStr(conferencia.texto),
+        avaliacaoEmMillis: vInt(agora)
+      }, doc.__updateTime).then(function () {
+        concluir(conferencia.nota, conferencia.texto, agora);
+      });
+    }).catch(function (e) {
+      // Conflito (outra gravação no meio): se a nota entrou, mostra;
+      // senão mantém a seleção e pede para tentar de novo.
+      buscarDocumento("comandas/" + pedidoId).then(function (doc) {
+        if (doc && notaAvaliacaoValida(doc.avaliacaoNota)) {
+          concluir(Math.floor(num(doc.avaliacaoNota)),
+            texto(doc.avaliacaoTexto).slice(0, 300),
+            Math.floor(num(doc.avaliacaoEmMillis)) || agora);
+          return;
+        }
+        throw e;
+      }).catch(function () {
+        var atual = avaliacaoSelecao[pedidoId];
+        if (!atual) return;
+        atual.enviando = false;
+        atual.erro = "Não foi possível enviar sua avaliação agora. " +
+          "Confira sua internet e toque em Enviar avaliação de novo.";
+        renderizarMeuPedido();
+      });
+    });
+  }
+
   function renderizarMeuPedido() {
     var lista = $("meu-pedido-lista");
     if (!lista) return;
@@ -2698,6 +3268,34 @@ window.CATALOGO_CONFIG = {
         card.appendChild(itens);
       }
 
+      // Valores discriminados (pedido antigo sem os campos mostra
+      // só o total no rodapé, como antes).
+      if (p.subtotal != null || p.cupomDesconto > 0 || p.entregaGratis) {
+        var valores = el("dl", "resumo-linhas meu-pedido-valores");
+        function linhaValor(rotulo, valor, classe) {
+          var div = el("div", classe || "");
+          div.appendChild(el("dt", "", rotulo));
+          div.appendChild(el("dd", "", valor));
+          valores.appendChild(div);
+        }
+        if (p.subtotal != null) linhaValor("Subtotal", brl(p.subtotal));
+        if (p.cupomCodigo && p.cupomDesconto > 0) {
+          linhaValor("Cupom " + p.cupomCodigo,
+            "− " + brl(p.cupomDesconto), "resumo-desconto");
+        }
+        if (p.tipoEntrega !== "retirada" && p.taxaEntrega != null) {
+          linhaValor(p.entregaGratis ? "Entrega grátis" : "Taxa de entrega",
+            brl(p.taxaEntrega));
+        }
+        card.appendChild(valores);
+      }
+
+      // Avaliação: pedido entregue/retirado, uma vez. Já avaliado
+      // mostra nota/comentário e não deixa reavaliar.
+      if (p.status === "entregue" && !p.naoEncontrado) {
+        card.appendChild(blocoAvaliacaoPedido(p));
+      }
+
       var rodape = el("div", "meu-pedido-rodape");
       rodape.appendChild(el("strong", "", "Total: " + brl(p.total)));
       var btnRemover = el("button", "btn-secundario meu-pedido-remover",
@@ -2711,7 +3309,7 @@ window.CATALOGO_CONFIG = {
         persistirPedidosSalvos();
         atualizarAbaMeuPedido();
         renderizarMeuPedido();
-        if (!contarEmAndamento(pedidosSalvos)) pararPollingMeuPedido();
+        if (!algumMeuPedidoPrecisaAtualizar()) pararPollingMeuPedido();
       });
       rodape.appendChild(btnRemover);
       card.appendChild(rodape);
@@ -2739,14 +3337,23 @@ window.CATALOGO_CONFIG = {
 
   /* Polling da aba "Meu pedido": somente enquanto a aba estiver aberta
      e a página visível. Erro de rede mantém o último status conhecido;
-     404 marca "não encontrado/removido" sem quebrar a lista. */
+     404 marca "não encontrado/removido" sem quebrar a lista. Pedido
+     entregue ainda sem avaliação também entra: o polling traz a
+     avaliação existente (ex.: feita em outro aparelho) e os valores
+     discriminados (cupom/entrega grátis). */
+  function meuPedidoPrecisaAtualizar(p) {
+    return pedidoEmAndamento(p) || podeAvaliarPedido(p);
+  }
+  function algumMeuPedidoPrecisaAtualizar() {
+    return pedidosSalvos.some(meuPedidoPrecisaAtualizar);
+  }
   function pararPollingMeuPedido() {
     if (meuPedidoTimer) { clearInterval(meuPedidoTimer); meuPedidoTimer = null; }
   }
   function iniciarPollingMeuPedido() {
     pararPollingMeuPedido();
     if (viewAtual !== "view-meu-pedido") return;
-    if (!contarEmAndamento(pedidosSalvos)) return;
+    if (!algumMeuPedidoPrecisaAtualizar()) return;
     meuPedidoTimer = setInterval(function () {
       if (viewAtual !== "view-meu-pedido" || document.hidden) return;
       if (DEMO) avancarDemoMeusPedidos();
@@ -2779,13 +3386,13 @@ window.CATALOGO_CONFIG = {
     persistirPedidosSalvos();
     atualizarAbaMeuPedido();
     renderizarMeuPedido();
-    if (!contarEmAndamento(pedidosSalvos)) pararPollingMeuPedido();
+    if (!algumMeuPedidoPrecisaAtualizar()) pararPollingMeuPedido();
   }
 
   function atualizarStatusMeusPedidos() {
     if (DEMO || meuPedidoBuscando) return;
     if (viewAtual !== "view-meu-pedido" || document.hidden) return;
-    var alvos = pedidosSalvos.filter(pedidoEmAndamento);
+    var alvos = pedidosSalvos.filter(meuPedidoPrecisaAtualizar);
     if (!alvos.length) return;
     meuPedidoBuscando = true;
     atualizarTextoAtualizacaoMeuPedido();
@@ -2828,6 +3435,29 @@ window.CATALOGO_CONFIG = {
         if (typeof doc.total === "number" && isFinite(doc.total)) {
           copia.total = arredondar(doc.total);
         }
+        if (typeof doc.subtotal === "number" && isFinite(doc.subtotal)) {
+          copia.subtotal = arredondar(doc.subtotal);
+        } else if (typeof doc.valorPedido === "number" &&
+            isFinite(doc.valorPedido)) {
+          copia.subtotal = arredondar(doc.valorPedido);
+        }
+        if (codigoCupomValido(doc.cupomCodigo)) {
+          copia.cupomCodigo = normalizarCodigoCupom(doc.cupomCodigo);
+          copia.cupomDesconto = Math.max(0, arredondar(num(doc.cupomDesconto)));
+        }
+        if (typeof doc.taxaEntrega === "number" && isFinite(doc.taxaEntrega)) {
+          copia.taxaEntrega = arredondar(doc.taxaEntrega);
+        }
+        copia.entregaGratis = doc.entregaGratis === true;
+        // Avaliação existente no servidor vence a local vazia; sem
+        // nota no servidor, mantém a local (não apaga o que acabou
+        // de ser enviado neste aparelho).
+        if (notaAvaliacaoValida(doc.avaliacaoNota)) {
+          copia.avaliacaoNota = Math.floor(num(doc.avaliacaoNota));
+          copia.avaliacaoTexto = texto(doc.avaliacaoTexto).slice(0, 300);
+          copia.avaliacaoEmMillis =
+            Math.floor(num(doc.avaliacaoEmMillis)) || copia.avaliacaoEmMillis;
+        }
         if (texto(doc.itens)) copia.itens = texto(doc.itens).split("\n");
         if (num(doc.createdAtMillis) > 0) copia.criadoEm = Math.floor(num(doc.createdAtMillis));
         if (statusFinalPedido(copia.status)) {
@@ -2851,7 +3481,7 @@ window.CATALOGO_CONFIG = {
       } else {
         atualizarTextoAtualizacaoMeuPedido();
       }
-      if (!contarEmAndamento(pedidosSalvos)) pararPollingMeuPedido();
+      if (!algumMeuPedidoPrecisaAtualizar()) pararPollingMeuPedido();
     });
   }
 
@@ -2889,7 +3519,26 @@ window.CATALOGO_CONFIG = {
       horarioManualAteMillis: 0,
       planoStatus: "",
       planoVencimentoMillis: 0,
-      trialFimMillis: 0
+      trialFimMillis: 0,
+      // Pedido mínimo e entrega grátis ativados na demonstração
+      // (valores atingíveis com os itens fictícios; retirada não
+      // tem mínimo). A dica dos cupons fictícios aparece só aqui.
+      pedidoMinimoAtivo: true,
+      pedidoMinimoEntrega: 30,
+      entregaGratisAtiva: true,
+      entregaGratisValor: 50
+    };
+    cuponsDemo = {
+      BEMVINDO10: {
+        estabelecimentoId: "demo", codigo: "BEMVINDO10",
+        tipo: "percentual", valor: 10, pedidoMinimo: 0,
+        validadeMillis: 0, limiteUsos: 0, usos: 0, ativo: true
+      },
+      MENOS5: {
+        estabelecimentoId: "demo", codigo: "MENOS5",
+        tipo: "fixo", valor: 5, pedidoMinimo: 30,
+        validadeMillis: 0, limiteUsos: 0, usos: 0, ativo: true
+      }
     };
     // Pré-visualizações internas: ?demo=1&plano=vencido (indisponível),
     // &modo=entrega|retirada (atendimento único), &tipo=produtos
@@ -3064,6 +3713,28 @@ window.CATALOGO_CONFIG = {
   function vNulo() { return { nullValue: null }; }
   function vBool(b) { return { booleanValue: !!b }; }
 
+  // PATCH de campos específicos (updateMask) com precondition
+  // updateTime quando conhecida: conflito responde erro e quem
+  // chamou relê e tenta de novo (cupom/avaliacao). fields já vem
+  // codificado (vStr/vNum/vInt/vBool).
+  function patchDocumento(caminho, fields, updateTime) {
+    var mascara = Object.keys(fields).map(function (campo) {
+      return "updateMask.fieldPaths=" + encodeURIComponent(campo);
+    }).join("&");
+    var url = baseDocs() + "/" +
+      caminho.split("/").map(encodeURIComponent).join("/") + "?" + mascara +
+      (updateTime ? "&currentDocument.updateTime=" +
+        encodeURIComponent(updateTime) : "");
+    return fetch(comChave(url), {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ fields: fields })
+    }).then(function (resp) {
+      if (!resp.ok) throw erroHttp(resp);
+      return resp.json().catch(function () { return null; });
+    });
+  }
+
   function criarComanda(dados) {
     var agora = Date.now();
     var fields = {
@@ -3129,6 +3800,11 @@ window.CATALOGO_CONFIG = {
       },
       subtotal: vNum(dados.subtotal),
       valorPedido: vNum(dados.subtotal),
+      // Cupom + entrega grátis (snapshot): total = subtotal -
+      // cupomDesconto + taxaEntrega; grátis atingida grava taxa 0.
+      cupomCodigo: vStr(dados.cupomCodigo || ""),
+      cupomDesconto: vNum(Math.max(0, num(dados.cupomDesconto))),
+      entregaGratis: vBool(dados.entregaGratis === true),
       taxaEntrega: vNum(dados.taxaEntrega),
       total: vNum(dados.total),
       formaPagamento: vStr(dados.formaPagamento),
@@ -3437,6 +4113,7 @@ window.CATALOGO_CONFIG = {
       aviso.hidden = true;
     }
     ultimoEstadoHorarioCatalogo = lojaAbertaAgora() + "|" + textoLojaFechada();
+    atualizarAvisoMinimoGratisCatalogo();
     var modoLoja = normalizarModosAtendimento(loja.modosAtendimento);
     $("rodape-texto").textContent = !(loja.nome && planoPermitePedidos())
       ? "Peça pelo catálogo online e receba em casa."
@@ -3868,6 +4545,13 @@ window.CATALOGO_CONFIG = {
   // O carrinho mantém o preço promocional de quem já tinha colocado.
   function conferirPromocoes() {
     var agora = Date.now();
+    // Cupom aplicado que venceu com a página aberta sai com aviso.
+    if (cupomAplicado && cupomAplicado.validadeMillis > 0 &&
+        agora > cupomAplicado.validadeMillis) {
+      recalcularCupom();
+      if (!$("view-checkout").hidden) atualizarResumo();
+      atualizarBarraCarrinho();
+    }
     document.querySelectorAll("[data-promo-fim]").forEach(function (n) {
       var fim = num(n.getAttribute("data-promo-fim"));
       n.textContent = "⏰ Termina em " + restanteTexto(fim, agora) +
@@ -3896,6 +4580,7 @@ window.CATALOGO_CONFIG = {
   setInterval(conferirPromocoes, 1000);
 
   function atualizarBarraCarrinho() {
+    recalcularCupom(); // carrinho mudou fora do checkout também
     persistirCarrinho();
     atualizarNavegacaoInferior();
     var barra = $("cart-bar");
@@ -3903,8 +4588,29 @@ window.CATALOGO_CONFIG = {
     var qtd = totalItens();
     barra.hidden = !(noCatalogo && qtd > 0 && planoPermitePedidos());
     if (barra.hidden) return;
-    $("cart-bar-qtd").textContent = qtd === 1 ? "1 item" : qtd + " itens";
-    $("cart-bar-total").textContent = brl(subtotalCarrinho());
+    // Na barra vale a regra da entrega (a escolha entrega/retirada
+    // é do checkout); desconto/base são os mesmos.
+    var totaisBarra = calcularTotaisPedido({
+      loja: loja,
+      subtotal: subtotalCarrinho(),
+      desconto: cupomAplicado ? cupomAplicado.desconto : 0,
+      taxaEntrega: 0,
+      tipoEntrega: "entrega"
+    });
+    $("cart-bar-qtd").textContent = (qtd === 1 ? "1 item" : qtd + " itens") +
+      (cupomAplicado && totaisBarra.desconto > 0
+        ? " • cupom − " + brl(totaisBarra.desconto) : "");
+    $("cart-bar-total").textContent = brl(totaisBarra.base);
+    var gratisBarra = $("cart-bar-gratis");
+    if (gratisBarra) {
+      var mostraFalta = loja && permiteEntrega(loja.modosAtendimento) &&
+        totaisBarra.entregaGratisValor > 0;
+      gratisBarra.hidden = !mostraFalta;
+      gratisBarra.textContent = !mostraFalta ? ""
+        : totaisBarra.entregaGratis ? "Entrega grátis atingida! 🎉"
+        : "Faltam " + brl(totaisBarra.faltaEntregaGratis) +
+          " para entrega grátis";
+    }
     var btn = $("btn-finalizar");
     if (loja && !lojaAbertaAgora()) {
       btn.disabled = true;
@@ -4107,6 +4813,254 @@ window.CATALOGO_CONFIG = {
     atualizarBarraCarrinho();
   }
 
+  /* ---------------- cupom / pedido mínimo / entrega grátis -----
+     Cupom: busca só cupons/{loja}__{CODIGO} (GET por ID, nunca
+     lista). Aplicado, o desconto recalcula quando o carrinho muda;
+     se ficar inválido (mínimo do cupom, validade, limite), sai com
+     aviso claro e sem travar o checkout. Antes de criar o pedido o
+     cupom é reconferido fresco no servidor; ao concluir, usos +1
+     em melhor esforço (PATCH com precondition e retry em conflito,
+     igual à baixa de estoque; falha não duplica nem cancela pedido).
+     Pedido mínimo/entrega grátis: só com o "ativo" do lojista, base
+     = subtotal - desconto, antes da taxa; retirada nunca bloqueada. */
+  function textoRegraMinimoGratis() {
+    if (!loja || !permiteEntrega(loja.modosAtendimento)) return "";
+    var partes = [];
+    var minimo = pedidoMinimoEntregaDaLoja(loja);
+    var gratis = entregaGratisValorDaLoja(loja);
+    if (minimo > 0) {
+      partes.push("Pedido mínimo para entrega: " + brl(minimo) +
+        " (valor dos itens após o cupom, antes da taxa" +
+        (permiteRetirada(loja.modosAtendimento)
+          ? "; na retirada não há mínimo" : "") + ").");
+    }
+    if (gratis > 0) {
+      partes.push("Entrega grátis em pedidos a partir de " + brl(gratis) +
+        " (valor dos itens após o cupom).");
+    }
+    return partes.join(" ");
+  }
+  function atualizarAvisoMinimoGratisCatalogo() {
+    var aviso = $("aviso-minimo-gratis");
+    if (!aviso) return;
+    var regra = planoPermitePedidos() ? textoRegraMinimoGratis() : "";
+    aviso.hidden = !regra;
+    aviso.textContent = regra;
+  }
+
+  // Totais atuais do checkout (cupom já recalculado por
+  // recalcularCupom; aqui só combina subtotal/desconto/taxa/regras).
+  function estadoTotaisAtual() {
+    var retirada = tipoEntregaSelecionado() === "retirada";
+    var bairro = retirada ? null : bairroSelecionado();
+    return calcularTotaisPedido({
+      loja: loja,
+      subtotal: subtotalCarrinho(),
+      desconto: cupomAplicado ? cupomAplicado.desconto : 0,
+      taxaEntrega: bairro ? bairro.taxa : 0,
+      tipoEntrega: retirada ? "retirada" : "entrega"
+    });
+  }
+
+  function atualizarCupomUI() {
+    var aplicado = $("cupom-aplicado");
+    var mensagem = $("cupom-mensagem");
+    var dica = $("cupom-dica-demo");
+    if (!aplicado || !mensagem) return;
+    aplicado.hidden = !cupomAplicado;
+    if (cupomAplicado) {
+      aplicado.textContent = "Cupom " + cupomAplicado.codigo +
+        " aplicado: − " + brl(cupomAplicado.desconto) +
+        (cupomAplicado.tipo === "percentual"
+          ? " (" + cupomAplicado.valor + "% sobre os itens)"
+          : " sobre os itens") + ".";
+    }
+    mensagem.hidden = !cupomMensagem;
+    mensagem.textContent = cupomMensagem;
+    mensagem.className = "cupom-mensagem" +
+      (cupomMensagemTipo ? " cupom-mensagem-" + cupomMensagemTipo : "");
+    $("btn-cupom-remover").hidden = !cupomAplicado;
+    $("btn-cupom-aplicar").disabled = cupomBuscando;
+    $("btn-cupom-aplicar").textContent = cupomBuscando
+      ? "Conferindo…" : "Aplicar";
+    if (dica) dica.hidden = !DEMO;
+  }
+
+  // Recalcula o desconto com o carrinho atual. Se o cupom ficar
+  // inválido, remove e avisa o motivo (sem travar). Retorna true se
+  // o cupom continua aplicado.
+  function recalcularCupom() {
+    if (!cupomAplicado) { atualizarCupomUI(); return false; }
+    var conferencia = validarCupom(cupomAplicado, {
+      estabelecimentoId: loja ? loja.id : "",
+      codigo: cupomAplicado.codigo,
+      subtotal: subtotalCarrinho(),
+      agora: Date.now()
+    });
+    if (!conferencia.ok) {
+      var codigo = cupomAplicado.codigo;
+      cupomAplicado = null;
+      cupomMensagem = "Cupom " + codigo + " removido: " +
+        conferencia.mensagem;
+      cupomMensagemTipo = "erro";
+      atualizarCupomUI();
+      return false;
+    }
+    cupomAplicado.desconto = conferencia.desconto;
+    atualizarCupomUI();
+    return true;
+  }
+
+  function aplicarCupom() {
+    if (cupomBuscando || !loja) return;
+    var codigo = normalizarCodigoCupom($("f-cupom").value);
+    $("f-cupom").value = codigo;
+    if (!codigoCupomValido(codigo)) {
+      cupomMensagem = "Digite um código de cupom válido " +
+        "(de 3 a 30 letras, números, hífen ou underline).";
+      cupomMensagemTipo = "erro";
+      atualizarCupomUI();
+      return;
+    }
+    var subtotal = subtotalCarrinho();
+    if (subtotal <= 0) {
+      cupomMensagem = "Adicione itens ao carrinho antes de aplicar o cupom.";
+      cupomMensagemTipo = "erro";
+      atualizarCupomUI();
+      return;
+    }
+    function concluir(bruto) {
+      var conferencia = validarCupom(bruto, {
+        estabelecimentoId: loja.id,
+        codigo: codigo,
+        subtotal: subtotalCarrinho(),
+        agora: Date.now()
+      });
+      if (!conferencia.ok) {
+        cupomMensagem = conferencia.mensagem;
+        cupomMensagemTipo = "erro";
+        atualizarCupomUI();
+        atualizarResumo();
+        return;
+      }
+      cupomAplicado = conferencia.cupom;
+      cupomAplicado.desconto = conferencia.desconto;
+      cupomMensagem = conferencia.mensagem;
+      cupomMensagemTipo = "ok";
+      atualizarCupomUI();
+      atualizarResumo();
+      atualizarBarraCarrinho();
+    }
+    if (DEMO) {
+      concluir(cuponsDemo ? cuponsDemo[codigo] || null : null);
+      return;
+    }
+    cupomBuscando = true;
+    cupomMensagem = "";
+    cupomMensagemTipo = "";
+    atualizarCupomUI();
+    buscarDocumento("cupons/" + idDocumentoCupom(loja.id, codigo))
+      .then(function (doc) {
+        cupomBuscando = false;
+        concluir(doc);
+      })
+      .catch(function () {
+        cupomBuscando = false;
+        cupomMensagem = "Não foi possível conferir o cupom agora. " +
+          "Confira sua internet e tente de novo.";
+        cupomMensagemTipo = "erro";
+        atualizarCupomUI();
+      });
+  }
+
+  function removerCupom() {
+    if (!cupomAplicado) return;
+    var codigo = cupomAplicado.codigo;
+    cupomAplicado = null;
+    $("f-cupom").value = "";
+    cupomMensagem = "Cupom " + codigo + " removido.";
+    cupomMensagemTipo = "info";
+    atualizarCupomUI();
+    atualizarResumo();
+    atualizarBarraCarrinho();
+  }
+
+  // Reconferência fresca antes de criar o pedido (validade/limite/
+  // valor podem ter mudado com a página aberta). Retorna "" se está
+  // tudo certo; se o cupom caiu ou o desconto mudou, remove/atualiza,
+  // avisa e pede revisão do total (não envia com surpresa).
+  function conferirCupomAntesDeEnviar() {
+    if (!cupomAplicado || !loja) return Promise.resolve("");
+    var codigo = cupomAplicado.codigo;
+    var descontoAntes = cupomAplicado.desconto;
+    function conferir(bruto) {
+      var conferencia = validarCupom(bruto, {
+        estabelecimentoId: loja.id,
+        codigo: codigo,
+        subtotal: subtotalCarrinho(),
+        agora: Date.now()
+      });
+      if (!conferencia.ok) {
+        cupomAplicado = null;
+        cupomMensagem = "Cupom " + codigo + " removido: " +
+          conferencia.mensagem;
+        cupomMensagemTipo = "erro";
+        atualizarCupomUI();
+        atualizarResumo();
+        return "O cupom " + codigo + " não vale mais: " +
+          conferencia.mensagem +
+          " Confira o total e toque em enviar de novo.";
+      }
+      cupomAplicado = conferencia.cupom;
+      cupomAplicado.desconto = conferencia.desconto;
+      atualizarCupomUI();
+      atualizarResumo();
+      if (Math.abs(conferencia.desconto - descontoAntes) > 0.005) {
+        return "O desconto do cupom " + codigo + " foi atualizado para " +
+          brl(conferencia.desconto) +
+          ". Confira o total e toque em enviar de novo.";
+      }
+      return "";
+    }
+    if (DEMO) {
+      return Promise.resolve(conferir(
+        cuponsDemo ? cuponsDemo[codigo] || null : null));
+    }
+    return buscarDocumento("cupons/" + idDocumentoCupom(loja.id, codigo))
+      .then(conferir)
+      .catch(function () { return ""; }); // sem rede, validação local segue
+  }
+
+  // Ao concluir o pedido com cupom: usos +1 em melhor esforço.
+  // Relê o documento e grava SÓ usos/updatedAtMillis com
+  // precondition updateTime; conflito/rede tenta de novo lendo o
+  // valor atual. Falha aqui nunca duplica nem cancela o pedido.
+  function incrementarUsoCupom(dados) {
+    var codigo = normalizarCodigoCupom(dados && dados.cupomCodigo);
+    if (!codigoCupomValido(codigo)) return;
+    if (DEMO) {
+      if (cuponsDemo && cuponsDemo[codigo]) cuponsDemo[codigo].usos += 1;
+      return;
+    }
+    if (!loja) return;
+    var caminho = "cupons/" + idDocumentoCupom(loja.id, codigo);
+    function tentar(tentativa) {
+      buscarDocumento(caminho).then(function (doc) {
+        if (!doc) return null;
+        return patchDocumento(caminho, {
+          usos: vInt(Math.max(0, Math.floor(num(doc.usos))) + 1),
+          updatedAtMillis: vInt(Date.now())
+        }, doc.__updateTime);
+      }).catch(function () {
+        if (tentativa < 3) {
+          setTimeout(function () { tentar(tentativa + 1); },
+            600 * (tentativa + 1));
+        }
+      });
+    }
+    tentar(0);
+  }
+
   /* ---------------- checkout ---------------- */
   function preencherBairros() {
     var select = $("f-bairro");
@@ -4278,13 +5232,74 @@ window.CATALOGO_CONFIG = {
   }
 
   function atualizarResumo() {
-    var subtotal = subtotalCarrinho();
-    var retirada = tipoEntregaSelecionado() === "retirada";
+    recalcularCupom(); // carrinho mudou: desconto acompanha ou sai com aviso
+    var totais = estadoTotaisAtual();
+    var retirada = totais.tipoEntrega === "retirada";
     var bairro = retirada ? null : bairroSelecionado();
-    $("resumo-subtotal").textContent = brl(subtotal);
+    $("resumo-subtotal").textContent = brl(totais.subtotal);
+    var descontoLinha = $("resumo-desconto-linha");
+    descontoLinha.hidden = !(cupomAplicado && totais.desconto > 0);
+    if (!descontoLinha.hidden) {
+      $("resumo-desconto-rotulo").textContent =
+        "Cupom " + cupomAplicado.codigo;
+      $("resumo-desconto").textContent = "− " + brl(totais.desconto);
+    }
+    $("resumo-taxa-rotulo").textContent = totais.entregaGratis
+      ? "Entrega grátis" : "Taxa de entrega";
     $("resumo-taxa").textContent = retirada ? brl(0)
-      : (bairro ? brl(bairro.taxa) : "selecione o bairro");
-    $("resumo-total").textContent = brl(arredondar(subtotal + (bairro ? bairro.taxa : 0)));
+      : (bairro || totais.entregaGratis ? brl(totais.taxaEntrega)
+        : "selecione o bairro");
+    $("resumo-total").textContent = brl(totais.total);
+
+    // Pedido mínimo (só entrega; retirada nunca bloqueada) e
+    // entrega grátis (retirada não mostra falta). Modo só-retirada
+    // nem mostra a regra.
+    var mostraRegra = loja && permiteEntrega(loja.modosAtendimento);
+    var minimoEl = $("resumo-minimo");
+    var gratisEl = $("resumo-gratis");
+    minimoEl.hidden = true;
+    gratisEl.hidden = true;
+    if (mostraRegra && totais.pedidoMinimo > 0) {
+      minimoEl.hidden = false;
+      if (retirada) {
+        minimoEl.textContent = "Pedido mínimo para entrega: " +
+          brl(totais.pedidoMinimo) + " — na retirada não há mínimo.";
+        minimoEl.className = "resumo-regra";
+      } else if (totais.bloqueiaPedidoMinimo) {
+        minimoEl.textContent = "Pedido mínimo para entrega: " +
+          brl(totais.pedidoMinimo) + ". Faltam " +
+          brl(totais.faltaPedidoMinimo) +
+          " (valor dos itens após o cupom, antes da taxa)." +
+          (permiteRetirada(loja.modosAtendimento)
+            ? " Adicione itens ou escolha retirada no local." : " Adicione itens para continuar.");
+        minimoEl.className = "resumo-regra resumo-regra-bloqueio";
+      } else {
+        minimoEl.textContent = "Pedido mínimo para entrega atingido (" +
+          brl(totais.pedidoMinimo) + ").";
+        minimoEl.className = "resumo-regra resumo-regra-ok";
+      }
+    }
+    if (mostraRegra && !retirada && totais.entregaGratisValor > 0) {
+      gratisEl.hidden = false;
+      if (totais.entregaGratis) {
+        gratisEl.textContent = "Entrega grátis atingida! 🎉";
+        gratisEl.className = "resumo-regra resumo-gratis resumo-regra-ok";
+      } else {
+        gratisEl.textContent = "Faltam " + brl(totais.faltaEntregaGratis) +
+          " para entrega grátis (a partir de " +
+          brl(totais.entregaGratisValor) + " nos itens após o cupom).";
+        gratisEl.className = "resumo-regra resumo-gratis";
+      }
+    }
+    // Bloqueia finalizar ENTREGA abaixo do mínimo (validarPedido
+    // confere de novo no envio; não é só o botão).
+    var btn = $("btn-enviar");
+    if (btn && !enviando && !pedidoPendenteCpf) {
+      btn.disabled = totais.bloqueiaPedidoMinimo;
+      btn.textContent = totais.bloqueiaPedidoMinimo
+        ? "Faltam " + brl(totais.faltaPedidoMinimo) + " para o pedido mínimo"
+        : "Enviar pedido";
+    }
   }
 
   function formaPagamentoSelecionada() {
@@ -4398,9 +5413,28 @@ window.CATALOGO_CONFIG = {
     var pagamento = formaPagamentoSelecionada();
     if (!pagamento) erros.push("Escolha a forma de pagamento.");
 
-    var subtotal = subtotalCarrinho();
-    var taxa = retirada ? 0 : (bairro ? bairro.taxa : 0);
-    var total = arredondar(subtotal + taxa);
+    // Cupom/minimo/grátis conferidos também no enviar (não só no
+    // botão): cupom que ficou inválido sai e pede revisão do total;
+    // entrega abaixo do mínimo não fecha; retirada nunca bloqueada.
+    var tinhaCupom = !!cupomAplicado;
+    recalcularCupom();
+    if (tinhaCupom && !cupomAplicado) {
+      erros.push(cupomMensagem +
+        " Confira o total e toque em enviar de novo.");
+    }
+    var totais = estadoTotaisAtual();
+    var subtotal = totais.subtotal;
+    var taxa = totais.taxaEntrega;
+    var total = totais.total;
+    if (totais.bloqueiaPedidoMinimo) {
+      erros.push("Pedido mínimo para entrega: " +
+        brl(totais.pedidoMinimo) + ". Faltam " +
+        brl(totais.faltaPedidoMinimo) +
+        " (valor dos itens após o cupom, antes da taxa)." +
+        (permiteRetirada(loja && loja.modosAtendimento)
+          ? " Adicione itens ou escolha retirada no local."
+          : " Adicione itens para continuar."));
+    }
 
     var trocoPara = 0;
     if (pagamento === "Dinheiro") {
@@ -4478,6 +5512,9 @@ window.CATALOGO_CONFIG = {
         return detalhe;
       }),
       subtotal: subtotal,
+      cupomCodigo: cupomAplicado ? cupomAplicado.codigo : "",
+      cupomDesconto: totais.desconto,
+      entregaGratis: totais.entregaGratis,
       taxaEntrega: taxa,
       total: total,
       formaPagamento: pagamento,
@@ -4502,6 +5539,11 @@ window.CATALOGO_CONFIG = {
       codigoRetirada: dados.codigoRetirada,
       lojaNome: loja ? loja.nome : "",
       lojaSlug: slugChavePedidos(),
+      subtotal: dados.subtotal,
+      cupomCodigo: dados.cupomCodigo || "",
+      cupomDesconto: dados.cupomDesconto || 0,
+      taxaEntrega: dados.taxaEntrega,
+      entregaGratis: dados.entregaGratis === true,
       total: dados.total,
       itens: dados.itens.split("\n"),
       status: "aceito",
@@ -4536,20 +5578,13 @@ window.CATALOGO_CONFIG = {
     });
   }
   function baixarEstoqueProduto(produtoId, comprado, tentativa) {
-    buscarDocumento("produtos", produtoId).then(function (doc) {
+    buscarDocumento("produtos/" + produtoId).then(function (doc) {
       if (!doc || doc.estoqueIlimitado !== false) return null;
       var novo = estoqueAposBaixa(doc.estoqueQtd, comprado);
       if (novo === estoqueQtd(doc)) return null;
-      var caminho = "produtos/" + encodeURIComponent(produtoId) +
-        "?updateMask.fieldPaths=estoqueQtd" +
-        "&updateMask.fieldPaths=updatedAtMillis" +
-        (doc.__updateTime ? "&currentDocument.updateTime=" +
-          encodeURIComponent(doc.__updateTime) : "");
-      return fsFetch(caminho, {
-        method: "PATCH",
-        body: { fields: codificarCampos({
-          estoqueQtd: novo, updatedAtMillis: Date.now() }) }
-      }).then(function () {
+      return patchDocumento("produtos/" + produtoId, {
+        estoqueQtd: vInt(novo), updatedAtMillis: vInt(Date.now())
+      }, doc.__updateTime).then(function () {
         var produto = produtoPorId(produtoId);
         if (produto) produto.estoqueQtd = novo;
       });
@@ -4608,12 +5643,18 @@ window.CATALOGO_CONFIG = {
     var criadoEm = Date.now();
     pedidoPendenteCpf = null;
     baixarEstoqueDoPedido(dados);
+    incrementarUsoCupom(dados); // melhor esforço, não duplica pedido
     pedidoAtual = {
       id: pedidoId,
       criadoEm: criadoEm,
       statusAtual: "aceito",
       motoboyNome: "",
       saiuPorLoja: false,
+      subtotal: dados.subtotal,
+      cupomCodigo: dados.cupomCodigo || "",
+      cupomDesconto: dados.cupomDesconto || 0,
+      taxaEntrega: dados.taxaEntrega,
+      entregaGratis: dados.entregaGratis === true,
       total: dados.total,
       formaPagamento: dados.formaPagamento,
       trocoPara: dados.trocoPara,
@@ -4633,6 +5674,12 @@ window.CATALOGO_CONFIG = {
     // para o próximo pedido / Repetir Último Pedido.
     salvarClienteEultimoPedido(dados, linhasDoCarrinhoParaSalvar());
     carrinho = {};
+    // Cupom era deste pedido: limpa sem aviso de remoção.
+    cupomAplicado = null;
+    cupomMensagem = "";
+    cupomMensagemTipo = "";
+    $("f-cupom").value = "";
+    atualizarCupomUI();
     persistirCarrinho();
     mostrarAvisoCarrinho("");
     renderizarProdutos();
@@ -4646,20 +5693,29 @@ window.CATALOGO_CONFIG = {
     if (!planoPermitePedidos()) { mostrarLojaIndisponivel(); return; }
     var dados = validarPedido();
     if (!dados) return;
-    // Estoque: reconfere a quantidade atual antes de criar o pedido
-    // (outra compra pode ter baixado). Se ajustou, pede revisão.
+    // Estoque e cupom: reconfere o estado atual antes de criar o
+    // pedido (outra compra pode ter baixado o estoque ou esgotado
+    // o cupom). Se algo mudou, pede revisão em vez de enviar.
     if (!pedidoPendenteCpf) {
       enviando = true;
       var btnConf = $("btn-enviar");
       btnConf.disabled = true;
-      btnConf.textContent = "Conferindo estoque…";
+      btnConf.textContent = "Conferindo pedido…";
       conferirEstoqueAntesDeEnviar().then(function (avisoEstoque) {
+        if (avisoEstoque) return avisoEstoque;
+        return conferirCupomAntesDeEnviar();
+      }).then(function (aviso) {
         enviando = false;
         btnConf.disabled = false;
         btnConf.textContent = "Enviar pedido";
-        if (avisoEstoque) { mostrarErroCheckout(avisoEstoque); return; }
+        if (aviso) {
+          mostrarErroCheckout(aviso);
+          atualizarResumo();
+          return;
+        }
         var dadosNovos = validarPedido();
         if (dadosNovos) criarEEnviarPedido(dadosNovos);
+        else atualizarResumo();
       });
       return;
     }
@@ -4675,6 +5731,7 @@ window.CATALOGO_CONFIG = {
       enviando = false;
       btn.disabled = false;
       btn.textContent = "Enviar pedido";
+      atualizarResumo(); // reaplica o bloqueio do pedido mínimo, se houver
     }
     function erroCpf(pedidoId, dadosPedido) {
       // A comanda JÁ existe; só o CPF não gravou. Guardar o pedido
@@ -4786,7 +5843,15 @@ window.CATALOGO_CONFIG = {
       "",
       "Subtotal: " + brl(dados.subtotal)
     ];
-    if (!retirada) linhas.push("Taxa de entrega: " + brl(dados.taxaEntrega));
+    if (dados.cupomCodigo && num(dados.cupomDesconto) > 0) {
+      linhas.push("Cupom " + dados.cupomCodigo + ": − " +
+        brl(dados.cupomDesconto));
+    }
+    if (!retirada) {
+      linhas.push(dados.entregaGratis
+        ? "Entrega grátis: " + brl(0)
+        : "Taxa de entrega: " + brl(dados.taxaEntrega));
+    }
     linhas.push("Total: " + brl(dados.total));
     linhas.push("Pagamento: " + pagamento +
       (dados.formaPagamento === "Dinheiro" && dados.trocoPara > 0
@@ -4905,6 +5970,21 @@ window.CATALOGO_CONFIG = {
     $("conf-retirada").hidden = !retirada;
     if (retirada) $("conf-codigo-retirada").textContent = pedidoAtual.codigoRetirada || "—";
     $("conf-endereco-rotulo").textContent = retirada ? "Retirada" : "Entrega em";
+    $("conf-subtotal-linha").hidden = pedidoAtual.subtotal == null;
+    $("conf-subtotal").textContent = brl(pedidoAtual.subtotal);
+    var temCupom = !!(pedidoAtual.cupomCodigo &&
+      num(pedidoAtual.cupomDesconto) > 0);
+    $("conf-desconto-linha").hidden = !temCupom;
+    if (temCupom) {
+      $("conf-desconto-rotulo").textContent =
+        "Cupom " + pedidoAtual.cupomCodigo;
+      $("conf-desconto").textContent =
+        "− " + brl(pedidoAtual.cupomDesconto);
+    }
+    $("conf-taxa-linha").hidden = retirada || pedidoAtual.taxaEntrega == null;
+    $("conf-taxa-rotulo").textContent = pedidoAtual.entregaGratis
+      ? "Entrega grátis" : "Taxa de entrega";
+    $("conf-taxa").textContent = brl(pedidoAtual.taxaEntrega);
     $("conf-total").textContent = brl(pedidoAtual.total);
     $("conf-pagamento").textContent =
       pedidoAtual.formaPagamento === "Cartão"
@@ -4983,7 +6063,10 @@ window.CATALOGO_CONFIG = {
       pedidoAtual.motoboyNome = texto(doc.motoboyNome);
       pedidoAtual.saiuPorLoja = doc.saiuPorLoja === true;
       mostrarStatus(status, pedidoAtual.motoboyNome);
-      atualizarPedidoSalvo(pedidoId, {
+      var salvoAtual = pedidosSalvos.filter(function (p) {
+        return p.id === pedidoId;
+      })[0] || {};
+      var mudancas = {
         status: status,
         tipoEntrega: pedidoAtual.tipoEntrega,
         codigoRetirada: pedidoAtual.codigoRetirada || "",
@@ -4991,10 +6074,28 @@ window.CATALOGO_CONFIG = {
         saiuPorLoja: pedidoAtual.saiuPorLoja,
         naoEncontrado: false,
         concluidoEm: statusFinalPedido(status)
-          ? ((pedidosSalvos.filter(function (p) { return p.id === pedidoId; })[0] || {})
-              .concluidoEm || Date.now())
+          ? (salvoAtual.concluidoEm || Date.now())
           : 0
-      });
+      };
+      if (typeof doc.subtotal === "number" && isFinite(doc.subtotal)) {
+        mudancas.subtotal = arredondar(doc.subtotal);
+      }
+      if (codigoCupomValido(doc.cupomCodigo)) {
+        mudancas.cupomCodigo = normalizarCodigoCupom(doc.cupomCodigo);
+        mudancas.cupomDesconto =
+          Math.max(0, arredondar(num(doc.cupomDesconto)));
+      }
+      if (typeof doc.taxaEntrega === "number" && isFinite(doc.taxaEntrega)) {
+        mudancas.taxaEntrega = arredondar(doc.taxaEntrega);
+      }
+      mudancas.entregaGratis = doc.entregaGratis === true;
+      if (notaAvaliacaoValida(doc.avaliacaoNota)) {
+        mudancas.avaliacaoNota = Math.floor(num(doc.avaliacaoNota));
+        mudancas.avaliacaoTexto = texto(doc.avaliacaoTexto).slice(0, 300);
+        mudancas.avaliacaoEmMillis =
+          Math.floor(num(doc.avaliacaoEmMillis)) || salvoAtual.avaliacaoEmMillis || 0;
+      }
+      atualizarPedidoSalvo(pedidoId, mudancas);
       if (statusFinalPedido(status)) pararAcompanhamento();
     }).catch(function () {
       // Falha passageira de rede: mantém o último status e tenta de novo no próximo ciclo.
@@ -5047,6 +6148,14 @@ window.CATALOGO_CONFIG = {
       mostrarView("view-catalogo");
     });
     $("f-bairro").addEventListener("change", atualizarResumo);
+    $("btn-cupom-aplicar").addEventListener("click", aplicarCupom);
+    $("btn-cupom-remover").addEventListener("click", removerCupom);
+    $("f-cupom").addEventListener("keydown", function (ev) {
+      if (ev.key === "Enter") { ev.preventDefault(); aplicarCupom(); }
+    });
+    $("f-cupom").addEventListener("input", function (ev) {
+      ev.target.value = normalizarCodigoCupom(ev.target.value);
+    });
     document.querySelectorAll('input[name="tipo-entrega"]').forEach(function (radio) {
       radio.addEventListener("change", aplicarTipoEntrega);
     });
@@ -5254,7 +6363,15 @@ window.CATALOGO_CONFIG = {
             Math.floor(num(catalogo.horarioManualAteMillis, 0))),
           planoStatus: texto(catalogo.planoStatus),
           planoVencimentoMillis: num(catalogo.planoVencimentoMillis, 0),
-          trialFimMillis: num(catalogo.trialFimMillis, 0)
+          trialFimMillis: num(catalogo.trialFimMillis, 0),
+          // Pedido mínimo / entrega grátis: lojista ativa e
+          // desativa; legado sem o "ativo" = desativado.
+          pedidoMinimoAtivo: catalogo.pedidoMinimoAtivo === true,
+          pedidoMinimoEntrega: Math.max(0,
+            arredondar(num(catalogo.pedidoMinimoEntrega))),
+          entregaGratisAtiva: catalogo.entregaGratisAtiva === true,
+          entregaGratisValor: Math.max(0,
+            arredondar(num(catalogo.entregaGratisValor)))
         };
         if (!planoPermitePedidos()) {
           // Suspensa/vencida: nem busca produtos; aviso genérico ao cliente.
@@ -5293,6 +6410,7 @@ window.CATALOGO_CONFIG = {
   window.__personalizacaoLogic = PersonalizacaoLogic;
   window.__horarioLogic = HorarioLogic;
   window.__clienteLogic = ClienteLogic;
+  window.__cupomMinimoAvaliacaoLogic = CupomMinimoAvaliacaoLogic;
 
   if (document.readyState === "loading") {
     document.addEventListener("DOMContentLoaded", iniciar);
