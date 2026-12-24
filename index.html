@@ -683,6 +683,23 @@ body[data-tema="escuro"] .nav-inferior-btn.nav-ativa { color: var(--accent); }
 .nav-badge { position: absolute; top: 4px; right: calc(50% - 30px); }
 .rodape { padding-bottom: calc(5.5rem + env(safe-area-inset-bottom)); }
 
+/* ---------- estoque (v1.36) ---------- */
+.produto-estoque {
+  margin: .35rem 0 0; color: var(--muted);
+  font-size: .85rem; font-weight: 700;
+}
+.produto-estoque-pouco { color: #b45309; }
+body[data-tema="escuro"] .produto-estoque-pouco { color: #fbbf24; }
+.produto-estoque-esgotado { color: var(--erro); font-weight: 800; }
+body[data-tema="escuro"] .produto-estoque-esgotado { color: #fca5a5; }
+.produto-esgotado .produto-foto,
+.produto-esgotado .produto-info { opacity: .55; filter: grayscale(.7); }
+.btn-esgotado {
+  background: var(--border) !important; color: var(--muted) !important;
+  cursor: not-allowed; box-shadow: none !important;
+}
+.qtd-btn:disabled, .btn-adicionar:disabled { opacity: .45; cursor: not-allowed; }
+
 </style>
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ccircle cx='50' cy='50' r='46' fill='%23c2410c'/%3E%3Ctext x='50' y='66' font-size='52' text-anchor='middle' fill='white' font-family='sans-serif' font-weight='bold'%3EC%3C/text%3E%3C/svg%3E">
 </head>
@@ -1871,6 +1888,37 @@ window.CATALOGO_CONFIG = {
       garantia: entrada.garantia
     });
   }
+  /* Estoque (v1.36): estoqueIlimitado=true (padrão, produto antigo
+     sem os campos) = catálogo não mostra quantidade e nunca esgota.
+     Desligado, vale estoqueQtd: mostra quantos tem, carrinho não
+     passa da quantidade e no 0 o produto fica esgotado. */
+  function estoqueIlimitado(produto) {
+    return !produto || produto.estoqueIlimitado !== false;
+  }
+  function estoqueQtd(produto) {
+    var q = Math.floor(clNum(produto && produto.estoqueQtd));
+    return Math.max(0, Math.min(1000000, q));
+  }
+  function produtoEsgotado(produto) {
+    return !estoqueIlimitado(produto) && estoqueQtd(produto) <= 0;
+  }
+  // Teto de compra do produto (null = sem teto/ilimitado).
+  function limiteEstoque(produto) {
+    return estoqueIlimitado(produto) ? null : estoqueQtd(produto);
+  }
+  function textoEstoque(produto) {
+    if (estoqueIlimitado(produto)) return "";
+    var q = estoqueQtd(produto);
+    if (q <= 0) return "Esgotado";
+    if (q === 1) return "Só resta 1";
+    if (q <= 3) return "Só restam " + q;
+    return q + " disponíveis";
+  }
+  // Quantidade depois da baixa, nunca negativa.
+  function estoqueAposBaixa(qtdAtual, comprado) {
+    return Math.max(0, estoqueQtd({ estoqueQtd: qtdAtual }) -
+      Math.max(0, Math.floor(clNum(comprado))));
+  }
   function precoBaseAtualProduto(produto, agora) {
     agora = agora || Date.now();
     var promo = !!(produto && produto.promocaoAtiva && produto.preco > 0 &&
@@ -1900,12 +1948,27 @@ window.CATALOGO_CONFIG = {
     var removidos = [];
     var ajustados = false;
     var precosMudaram = false;
+    var estoqueAjustados = [];
+    var qtdPorProduto = {};
     normalizarLinhasSalvas(linhasSalvas).forEach(function (salva) {
       var produto = porId[salva.produtoId];
       if (!produto) {
         removidos.push(salva.nome || "Um item");
         return;
       }
+      // Estoque atual manda: zerado sai; acima do estoque, reduz
+      // somando todas as linhas do mesmo produto.
+      var limite = limiteEstoque(produto);
+      var jaTem = qtdPorProduto[produto.id] || 0;
+      var qtdLinha = salva.quantidade;
+      if (limite !== null && jaTem + qtdLinha > limite) {
+        qtdLinha = Math.max(0, limite - jaTem);
+        if (estoqueAjustados.indexOf(produto.nome) < 0) {
+          estoqueAjustados.push(produto.nome);
+        }
+        if (qtdLinha === 0) return;
+      }
+      qtdPorProduto[produto.id] = jaTem + qtdLinha;
       var opcoes = opcoesVariante(produto, tipoLoja, segmento);
       var cor = opcoes.temVariante ? salva.cor : "";
       var tamanho = opcoes.temVariante ? salva.tamanho : "";
@@ -1934,14 +1997,14 @@ window.CATALOGO_CONFIG = {
         extrasOk.map(function (i) { return i.id; })), cor, tamanho);
       var existente = porChave[chave];
       if (existente) {
-        existente.quantidade = Math.min(99, existente.quantidade + salva.quantidade);
+        existente.quantidade = Math.min(99, existente.quantidade + qtdLinha);
         return;
       }
       var linha = {
         chave: chave,
         produtoId: produto.id,
         nome: produto.nome,
-        quantidade: salva.quantidade,
+        quantidade: qtdLinha,
         precoBase: atual.precoBase,
         precoUnitario: precoUnitario,
         precoOriginal: Math.max(0, clNum(produto.preco)),
@@ -1961,7 +2024,8 @@ window.CATALOGO_CONFIG = {
       linhas: linhas,
       removidos: removidos,
       ajustados: ajustados,
-      precosMudaram: precosMudaram
+      precosMudaram: precosMudaram,
+      estoqueAjustados: estoqueAjustados
     };
   }
   var ClienteLogic = {
@@ -1973,7 +2037,13 @@ window.CATALOGO_CONFIG = {
     normalizarLinhaSalva: normalizarLinhaSalva,
     normalizarLinhasSalvas: normalizarLinhasSalvas,
     linhaParaSalvar: linhaParaSalvar,
-    montarLinhasAtuais: montarLinhasAtuais
+    montarLinhasAtuais: montarLinhasAtuais,
+    estoqueIlimitado: estoqueIlimitado,
+    estoqueQtd: estoqueQtd,
+    produtoEsgotado: produtoEsgotado,
+    limiteEstoque: limiteEstoque,
+    textoEstoque: textoEstoque,
+    estoqueAposBaixa: estoqueAposBaixa
   };
   /* CLIENTE-LOGIC:END */
 
@@ -2338,6 +2408,11 @@ window.CATALOGO_CONFIG = {
     }
     if (resultado.ajustados) {
       partes.push("Alguma opção (ingrediente/extra) não existe mais e foi ajustada.");
+    }
+    if (resultado.estoqueAjustados && resultado.estoqueAjustados.length) {
+      partes.push("A quantidade de " +
+        resultado.estoqueAjustados.join(", ") +
+        " foi ajustada para o estoque disponível.");
     }
     if (resultado.precosMudaram) {
       partes.push("Os preços foram atualizados para os valores atuais da loja.");
@@ -2866,20 +2941,20 @@ window.CATALOGO_CONFIG = {
     reconstruirMapaIngredientes();
     produtos = [
       { id: "d1", nome: "X-Burger da Casa", descricao: "Hambúrguer 150g, queijo, alface, tomate e molho especial no pão brioche.", preco: 24.9, promocaoAtiva: true, precoPromocional: 19.9, promocaoFimMillis: Date.now() + 2 * 3600000 + 15 * 60000, categoria: "Lanches", fotoUrl: "data:image/svg+xml," + encodeURIComponent("<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 400 300'><rect width='400' height='300' fill='#134E4A'/><circle cx='200' cy='140' r='82' fill='#FDE68A'/><rect x='92' y='218' width='216' height='34' rx='17' fill='#FFFFFF'/></svg>"), ordem: 1, ingredientesIds: ["ing-cebola", "ing-alface", "ing-tomate", "ing-queijo"], extrasIds: ["ing-bacon", "ing-cheddar", "ing-ovo", "ing-molho-trufado"] },
-      { id: "d2", nome: "X-Bacon Duplo", descricao: "Dois hambúrgueres, bacon crocante, cheddar e cebola caramelizada.", preco: 34.9, categoria: "Lanches", fotoUrl: "data:image/svg+xml," + encodeURIComponent("<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 400 300'><rect width='400' height='300' fill='#134E4A'/><circle cx='200' cy='140' r='82' fill='#FDE68A'/><rect x='92' y='218' width='216' height='34' rx='17' fill='#FFFFFF'/></svg>"), ordem: 2, ingredientesIds: ["ing-cebola", "ing-queijo"], extrasIds: ["ing-bacon", "ing-ovo"] },
+      { id: "d2", nome: "X-Bacon Duplo", descricao: "Dois hambúrgueres, bacon crocante, cheddar e cebola caramelizada.", preco: 34.9, categoria: "Lanches", fotoUrl: "data:image/svg+xml," + encodeURIComponent("<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 400 300'><rect width='400' height='300' fill='#134E4A'/><circle cx='200' cy='140' r='82' fill='#FDE68A'/><rect x='92' y='218' width='216' height='34' rx='17' fill='#FFFFFF'/></svg>"), ordem: 2, estoqueIlimitado: false, estoqueQtd: 3, ingredientesIds: ["ing-cebola", "ing-queijo"], extrasIds: ["ing-bacon", "ing-ovo"] },
       { id: "d3", nome: "Batata Frita Grande", descricao: "Porção generosa com páprica e maionese da casa.", preco: 18.0, categoria: "Lanches", fotoUrl: "data:image/svg+xml," + encodeURIComponent("<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 400 300'><rect width='400' height='300' fill='#134E4A'/><circle cx='200' cy='140' r='82' fill='#FDE68A'/><rect x='92' y='218' width='216' height='34' rx='17' fill='#FFFFFF'/></svg>"), ordem: 3 },
       { id: "d4", nome: "Pizza Marguerita", descricao: "Molho de tomate, mussarela, manjericão fresco e azeite. 8 fatias.", preco: 49.9, categoria: "Pizzas", fotoUrl: "", ordem: 1 },
       { id: "d5", nome: "Pizza Calabresa", descricao: "Calabresa fatiada, cebola, mussarela e orégano. 8 fatias.", preco: 54.9, categoria: "Pizzas", fotoUrl: "", ordem: 2 },
       { id: "d6", nome: "Marmita do Dia", descricao: "Arroz, feijão, frango grelhado, legumes e salada.", preco: 21.9, categoria: "Marmitas", fotoUrl: "", ordem: 1 },
-      { id: "d7", nome: "Refrigerante Lata 350ml", descricao: "Geladinho, vários sabores.", preco: 6.0, categoria: "Bebidas", fotoUrl: "", ordem: 1 },
+      { id: "d7", nome: "Refrigerante Lata 350ml", descricao: "Geladinho, vários sabores.", preco: 6.0, categoria: "Bebidas", fotoUrl: "", ordem: 1, estoqueIlimitado: false, estoqueQtd: 0 },
       { id: "d8", nome: "Suco Natural 500ml", descricao: "Laranja, maracujá ou limão, feito na hora.", preco: 12.0, categoria: "Bebidas", fotoUrl: "", ordem: 2 },
       { id: "d9", nome: "Pudim de Leite", descricao: "Fatia do pudim caseiro com calda de caramelo.", preco: 11.9, categoria: "Sobremesas", fotoUrl: "", ordem: 1 }
     ];
     if (demoProdutos) {
       produtos = [
-        { id: "p1", nome: "Camiseta Básica", descricao: "Algodão premium, gola careca.", preco: 59.9, categoria: "Roupas", fotoUrl: "", ordem: 1, garantia: "90 dias", cores: ["Preto", "Branco", "Azul"], tamanhos: ["P", "M", "G", "GG"] },
+        { id: "p1", nome: "Camiseta Básica", descricao: "Algodão premium, gola careca.", preco: 59.9, categoria: "Roupas", fotoUrl: "", ordem: 1, garantia: "90 dias", cores: ["Preto", "Branco", "Azul"], tamanhos: ["P", "M", "G", "GG"], estoqueIlimitado: false, estoqueQtd: 2 },
         { id: "p2", nome: "Tênis de Corrida", descricao: "Solado macio para o dia a dia.", preco: 249.9, categoria: "Calçados", fotoUrl: "", ordem: 1, garantia: "12 meses" },
-        { id: "p3", nome: "Relógio de Pulso", descricao: "Pulseira de couro, resistente à água.", preco: 189.9, categoria: "Acessórios", fotoUrl: "", ordem: 1, garantia: "12 meses" },
+        { id: "p3", nome: "Relógio de Pulso", descricao: "Pulseira de couro, resistente à água.", preco: 189.9, categoria: "Acessórios", fotoUrl: "", ordem: 1, garantia: "12 meses", estoqueIlimitado: false, estoqueQtd: 0 },
         { id: "p4", nome: "Mochila Urbana", descricao: "Compartimento para notebook de 15 polegadas.", preco: 139.9, categoria: "Acessórios", fotoUrl: "", ordem: 2 }
       ];
     }
@@ -2942,6 +3017,7 @@ window.CATALOGO_CONFIG = {
       if (!doc) return null;
       var dados = decodificarCampos(doc.fields);
       dados.__id = idDoDocumento(doc);
+      dados.__updateTime = doc.updateTime || "";
       return dados;
     });
   }
@@ -3159,7 +3235,10 @@ window.CATALOGO_CONFIG = {
         // Produtos físicos (v1.34); ausente = sem garantia/variante.
         garantia: limparGarantia(d.garantia),
         cores: limparOpcoes(d.cores),
-        tamanhos: limparOpcoes(d.tamanhos)
+        tamanhos: limparOpcoes(d.tamanhos),
+        // Estoque (v1.36); ausente = ilimitado (produto antigo).
+        estoqueIlimitado: d.estoqueIlimitado !== false,
+        estoqueQtd: estoqueQtd(d)
       };
     }).sort(ordenarPorOrdemENome);
   }
@@ -3420,6 +3499,16 @@ window.CATALOGO_CONFIG = {
     var cor = texto(opcoes.cor);
     var tamanho = texto(opcoes.tamanho);
     var qtd = Math.max(1, Math.min(99, Math.floor(num(opcoes.quantidade, 1))));
+    // Teto de estoque somando as outras linhas do produto (editando,
+    // a linha atual sai da conta porque será substituída).
+    var limite = limiteEstoque(produto);
+    if (limite !== null) {
+      var outras = qtdNoCarrinho(produto.id) -
+        (opcoes.chaveEditar && carrinho[opcoes.chaveEditar]
+          ? carrinho[opcoes.chaveEditar].quantidade : 0);
+      qtd = Math.min(qtd, Math.max(0, limite - outras));
+      if (qtd === 0) return null;
+    }
     // Combinações diferentes de cor/tamanho são linhas separadas;
     // sem variante a chave é a de sempre.
     var chave = chaveVariante(chaveCarrinho(produto.id,
@@ -3471,6 +3560,8 @@ window.CATALOGO_CONFIG = {
   // sem removidos/extras do produto.
   function definirQtd(produto, qtd) {
     qtd = Math.max(0, Math.min(99, Math.floor(num(qtd))));
+    var limite = limiteEstoque(produto);
+    if (limite !== null) qtd = Math.min(qtd, limite);
     var chave = chaveCarrinho(produto.id, [], []);
     if (qtd === 0) { delete carrinho[chave]; return; }
     var atual = carrinho[chave];
@@ -3484,6 +3575,12 @@ window.CATALOGO_CONFIG = {
   function definirQtdLinha(chave, qtd) {
     qtd = Math.max(0, Math.min(99, Math.floor(num(qtd))));
     if (!carrinho[chave]) return;
+    var produto = produtoPorId(carrinho[chave].produtoId);
+    var limite = produto ? limiteEstoque(produto) : null;
+    if (limite !== null) {
+      var outras = qtdNoCarrinho(produto.id) - carrinho[chave].quantidade;
+      qtd = Math.min(qtd, Math.max(0, limite - outras));
+    }
     if (qtd === 0) delete carrinho[chave];
     else carrinho[chave].quantidade = qtd;
   }
@@ -3539,6 +3636,12 @@ window.CATALOGO_CONFIG = {
     var mais = el("button", "", "+");
     mais.type = "button";
     mais.setAttribute("aria-label", "Aumentar quantidade de " + item.produto.nome);
+    var limiteLinha = limiteEstoque(item.produto);
+    if (limiteLinha !== null &&
+        qtdNoCarrinho(item.produto.id) >= limiteLinha) {
+      mais.disabled = true;
+      mais.title = "Quantidade máxima em estoque";
+    }
     mais.addEventListener("click", function () {
       definirQtdLinha(item.chave, item.quantidade + 1);
       aoMudar();
@@ -3552,6 +3655,16 @@ window.CATALOGO_CONFIG = {
   function controleQuantidade(produto, aoMudar) {
     var q = qtdNoCarrinho(produto.id);
     var wrap = el("div");
+    if (produtoEsgotado(produto)) {
+      var btnEsgotado = el("button", "btn-adicionar btn-esgotado", "Esgotado");
+      btnEsgotado.type = "button";
+      btnEsgotado.disabled = true;
+      btnEsgotado.setAttribute("aria-label", produto.nome + " esgotado");
+      wrap.appendChild(btnEsgotado);
+      return wrap;
+    }
+    var limite = limiteEstoque(produto);
+    var noLimite = limite !== null && q >= limite;
     // Personalizável ou com cor/tamanho: adicionar sempre abre o
     // modal de escolha (cada combinação vira uma linha; o +/- por
     // linha fica no carrinho).
@@ -3565,6 +3678,10 @@ window.CATALOGO_CONFIG = {
       btnPers.type = "button";
       btnPers.setAttribute("aria-label",
         "Escolher opções e adicionar " + produto.nome + " ao pedido");
+      if (noLimite) {
+        btnPers.disabled = true;
+        btnPers.textContent = "Máximo em estoque";
+      }
       btnPers.addEventListener("click", function () {
         abrirPersonalizacao(produto, { aoConfirmar: aoMudar });
       });
@@ -3594,6 +3711,7 @@ window.CATALOGO_CONFIG = {
       var mais = el("button", "", "+");
       mais.type = "button";
       mais.setAttribute("aria-label", "Aumentar quantidade de " + produto.nome);
+      if (noLimite) { mais.disabled = true; mais.title = "Quantidade máxima em estoque"; }
       mais.addEventListener("click", function () {
         definirQtd(produto, qtdNoCarrinho(produto.id) + 1);
         aoMudar();
@@ -3608,7 +3726,8 @@ window.CATALOGO_CONFIG = {
 
   function cartaoProduto(produto) {
     var promo = promocaoAtiva(produto);
-    var card = el("article", "produto" + (promo ? " produto-promocao" : ""));
+    var card = el("article", "produto" + (promo ? " produto-promocao" : "") +
+      (produtoEsgotado(produto) ? " produto-esgotado" : ""));
 
     var foto = el("div", "produto-foto");
     var inicial = el("span", "", (produto.nome || "?").charAt(0).toUpperCase());
@@ -3641,6 +3760,13 @@ window.CATALOGO_CONFIG = {
     if (garantia) {
       info.appendChild(el("p", "produto-garantia",
         "🛡 Garantia: " + garantia));
+    }
+    var estoqueTexto = textoEstoque(produto);
+    if (estoqueTexto) {
+      info.appendChild(el("p", "produto-estoque" +
+        (produtoEsgotado(produto) ? " produto-estoque-esgotado"
+          : estoqueQtd(produto) <= 3 ? " produto-estoque-pouco" : ""),
+        (produtoEsgotado(produto) ? "" : "📦 ") + estoqueTexto));
     }
     var variante = varianteDoProduto(produto);
     if (variante.temVariante) {
@@ -3692,7 +3818,9 @@ window.CATALOGO_CONFIG = {
       return a.localeCompare(b, "pt-BR");
     });
 
-    var promocoes = visiveis.filter(function (p) { return promocaoAtiva(p); });
+    var promocoes = visiveis.filter(function (p) {
+      return promocaoAtiva(p) && !produtoEsgotado(p);
+    });
 
     var nav = $("categorias-nav");
     nav.innerHTML = "";
@@ -3851,7 +3979,19 @@ window.CATALOGO_CONFIG = {
       ? "Escolha a cor e o tamanho para continuar."
       : faltaCor ? "Escolha a cor para continuar."
       : faltaTamanho ? "Escolha o tamanho para continuar." : "";
-    $("pers-adicionar").disabled = faltaCor || faltaTamanho;
+    var limiteModal = limiteEstoque(atual.produto);
+    var outrasModal = qtdNoCarrinho(atual.produto.id) -
+      (atual.chaveEditar && carrinho[atual.chaveEditar]
+        ? carrinho[atual.chaveEditar].quantidade : 0);
+    var maxModal = limiteModal === null ? 99
+      : Math.max(0, limiteModal - outrasModal);
+    if (atual.quantidade > maxModal) atual.quantidade = Math.max(1, maxModal);
+    $("pers-mais").disabled = atual.quantidade >= maxModal;
+    $("pers-adicionar").disabled = faltaCor || faltaTamanho || maxModal === 0;
+    if (maxModal === 0) {
+      aviso.hidden = false;
+      aviso.textContent = "Este item esgotou ou já está todo no seu carrinho.";
+    }
     $("pers-resumo-preco").textContent =
       brl(atual.precoBase) + " (item)" +
       (somaExtras > 0 ? " + " + brl(somaExtras) + " (extras)" : "") +
@@ -4225,6 +4365,17 @@ window.CATALOGO_CONFIG = {
       }
     });
 
+    // Estoque: carrinho não fecha acima do disponível.
+    itensDoCarrinho().forEach(function (item) {
+      var limite = limiteEstoque(item.produto);
+      if (limite !== null && qtdNoCarrinho(item.produto.id) > limite) {
+        erros.push(limite === 0
+          ? item.produto.nome + " esgotou. Remova do carrinho para continuar."
+          : "Só restam " + limite + " de " + item.produto.nome +
+            ". Ajuste a quantidade no carrinho.");
+      }
+    });
+
     var retirada = tipoEntregaSelecionado() === "retirada";
     var endereco = retirada ? "" : texto($("f-endereco").value);
     marcar("f-endereco", !retirada && endereco.length < 5);
@@ -4358,9 +4509,105 @@ window.CATALOGO_CONFIG = {
     });
   }
 
+  /* Baixa de estoque (v1.36): ao concluir o pedido no catálogo, a
+     quantidade dos produtos controlados diminui conforme comprado,
+     sem ficar negativa. As regras v2.7 só permitem ao catálogo
+     DIMINUIR estoqueQtd de produto controlado, sem tocar em outro
+     campo. Limites honestos: compra simultânea do último item pode
+     passar (pedido e baixa não são uma transação só); se a página
+     fechar ou a rede cair entre criar o pedido e baixar, a baixa
+     pode não acontecer e o lojista ajusta a quantidade na mão. */
+  function baixarEstoqueDoPedido(pedido) {
+    var comprado = {};
+    (pedido.itensDetalhe || []).forEach(function (item) {
+      if (item.produtoId) {
+        comprado[item.produtoId] = (comprado[item.produtoId] || 0) +
+          Math.max(0, Math.floor(num(item.quantidade)));
+      }
+    });
+    Object.keys(comprado).forEach(function (produtoId) {
+      var produto = produtoPorId(produtoId);
+      if (!produto || estoqueIlimitado(produto) || comprado[produtoId] <= 0) return;
+      if (DEMO) {
+        produto.estoqueQtd = estoqueAposBaixa(produto.estoqueQtd, comprado[produtoId]);
+        return;
+      }
+      baixarEstoqueProduto(produtoId, comprado[produtoId], 0);
+    });
+  }
+  function baixarEstoqueProduto(produtoId, comprado, tentativa) {
+    buscarDocumento("produtos", produtoId).then(function (doc) {
+      if (!doc || doc.estoqueIlimitado !== false) return null;
+      var novo = estoqueAposBaixa(doc.estoqueQtd, comprado);
+      if (novo === estoqueQtd(doc)) return null;
+      var caminho = "produtos/" + encodeURIComponent(produtoId) +
+        "?updateMask.fieldPaths=estoqueQtd" +
+        "&updateMask.fieldPaths=updatedAtMillis" +
+        (doc.__updateTime ? "&currentDocument.updateTime=" +
+          encodeURIComponent(doc.__updateTime) : "");
+      return fsFetch(caminho, {
+        method: "PATCH",
+        body: { fields: codificarCampos({
+          estoqueQtd: novo, updatedAtMillis: Date.now() }) }
+      }).then(function () {
+        var produto = produtoPorId(produtoId);
+        if (produto) produto.estoqueQtd = novo;
+      });
+    }).catch(function () {
+      // Conflito (outra compra baixou junto) ou rede: tenta de novo
+      // lendo a quantidade atual; o pedido já está concluído.
+      if (tentativa < 3) {
+        setTimeout(function () {
+          baixarEstoqueProduto(produtoId, comprado, tentativa + 1);
+        }, 600 * (tentativa + 1));
+      }
+    });
+  }
+  // Reconferência antes de enviar: busca o estoque atual e, se o
+  // carrinho passar do disponível, ajusta e pede revisão (não envia).
+  function conferirEstoqueAntesDeEnviar() {
+    if (DEMO) return Promise.resolve("");
+    var controlados = itensDoCarrinho().some(function (item) {
+      return !estoqueIlimitado(item.produto);
+    });
+    if (!controlados) return Promise.resolve("");
+    return consultarPorEstabelecimento("produtos", loja.id)
+      .then(function (docs) {
+        var frescos = normalizarProdutos(docs);
+        var porId = {};
+        frescos.forEach(function (prod) { porId[prod.id] = prod; });
+        produtos.forEach(function (prod) {
+          if (porId[prod.id]) {
+            prod.estoqueIlimitado = porId[prod.id].estoqueIlimitado;
+            prod.estoqueQtd = porId[prod.id].estoqueQtd;
+          }
+        });
+        var resultado = montarLinhasAtuais(
+          Object.keys(carrinho).map(function (chave) {
+            return linhaParaSalvar(carrinho[chave]);
+          }), produtos, ingredientesPorId, Date.now());
+        if (resultado.estoqueAjustados.length) {
+          carrinho = {};
+          resultado.linhas.forEach(function (linha) {
+            carrinho[linha.chave] = linha;
+          });
+          persistirCarrinho();
+          renderizarProdutos();
+          renderizarCheckout();
+          return "O estoque mudou: a quantidade de " +
+            resultado.estoqueAjustados.join(", ") +
+            " foi ajustada para o disponível. Confira o pedido e " +
+            "toque em enviar de novo.";
+        }
+        return "";
+      })
+      .catch(function () { return ""; }); // sem rede, validação local segue
+  }
+
   function concluirEnvioPedido(pedidoId, dados) {
     var criadoEm = Date.now();
     pedidoPendenteCpf = null;
+    baixarEstoqueDoPedido(dados);
     pedidoAtual = {
       id: pedidoId,
       criadoEm: criadoEm,
@@ -4399,7 +4646,27 @@ window.CATALOGO_CONFIG = {
     if (!planoPermitePedidos()) { mostrarLojaIndisponivel(); return; }
     var dados = validarPedido();
     if (!dados) return;
+    // Estoque: reconfere a quantidade atual antes de criar o pedido
+    // (outra compra pode ter baixado). Se ajustou, pede revisão.
+    if (!pedidoPendenteCpf) {
+      enviando = true;
+      var btnConf = $("btn-enviar");
+      btnConf.disabled = true;
+      btnConf.textContent = "Conferindo estoque…";
+      conferirEstoqueAntesDeEnviar().then(function (avisoEstoque) {
+        enviando = false;
+        btnConf.disabled = false;
+        btnConf.textContent = "Enviar pedido";
+        if (avisoEstoque) { mostrarErroCheckout(avisoEstoque); return; }
+        var dadosNovos = validarPedido();
+        if (dadosNovos) criarEEnviarPedido(dadosNovos);
+      });
+      return;
+    }
+    criarEEnviarPedido(dados);
+  }
 
+  function criarEEnviarPedido(dados) {
     enviando = true;
     var btn = $("btn-enviar");
     btn.disabled = true;
@@ -4863,8 +5130,14 @@ window.CATALOGO_CONFIG = {
     });
     $("pers-mais").addEventListener("click", function () {
       if (!personalizacaoAtual) return;
-      personalizacaoAtual.quantidade =
-        Math.min(99, personalizacaoAtual.quantidade + 1);
+      var lim = limiteEstoque(personalizacaoAtual.produto);
+      var outras = qtdNoCarrinho(personalizacaoAtual.produto.id) -
+        (personalizacaoAtual.chaveEditar &&
+          carrinho[personalizacaoAtual.chaveEditar]
+          ? carrinho[personalizacaoAtual.chaveEditar].quantidade : 0);
+      personalizacaoAtual.quantidade = Math.min(
+        lim === null ? 99 : Math.max(1, lim - outras),
+        personalizacaoAtual.quantidade + 1);
       atualizarPrecoPersonalizacao();
     });
     $("personalizacao-overlay").addEventListener("click", function (ev) {

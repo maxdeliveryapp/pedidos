@@ -950,6 +950,8 @@ window.CATALOGO_CONFIG = {
         promocaoAtiva: p[0] === "demo-prod-2", precoPromocional: 17.9,
         promocaoFimMillis: p[0] === "demo-prod-2" ? now + 2 * 3600000 : 0,
         // Lanche: queijo/alface/cebola vão; bacon/queijo são extra.
+        estoqueIlimitado: p[0] === "demo-prod-1",
+        estoqueQtd: p[0] === "demo-prod-2" ? 3 : 0,
         ingredientesIds: p[0] === "demo-prod-2"
           ? ["demo-ing-queijo", "demo-ing-alface", "demo-ing-cebola"] : [],
         extrasIds: p[0] === "demo-prod-2"
@@ -1048,12 +1050,14 @@ window.CATALOGO_CONFIG = {
         nome: "Camiseta Básica (demonstração)", descricao: "Algodão premium.",
         preco: 59.9, categoria: "Roupas", fotoUrl: "", disponivel: true,
         ordem: 1, garantia: "90 dias",
+        estoqueIlimitado: false, estoqueQtd: 2,
         cores: ["Preto", "Branco", "Azul"], tamanhos: ["P", "M", "G", "GG"],
         createdAtMillis: now, updatedAtMillis: now };
       db.produtos["demo-prod-tenis"] = { estabelecimentoId: "demo-loja",
         nome: "Tênis de Corrida (demonstração)", descricao: "",
         preco: 249.9, categoria: "Calçados", fotoUrl: "", disponivel: true,
         ordem: 2, garantia: "12 meses", cores: [], tamanhos: [],
+        estoqueIlimitado: false, estoqueQtd: 0,
         createdAtMillis: now, updatedAtMillis: now };
       comanda("demo-pedido-roupa", {
         clienteNome: "Cliente Roupa (demonstração)", status: "aceito",
@@ -3687,8 +3691,18 @@ window.CATALOGO_CONFIG = {
               (opcoesLimpas(p.tamanhos).length
                 ? "Tamanhos: " + esc(opcoesLimpas(p.tamanhos).join(", ")) : "") +
               "</p>" : "") +
-          '<p class="status" style="color:' + (p.disponivel === false ? "var(--red)" : "var(--green)") + '">' +
-          (p.disponivel === false ? "○ Indisponível" : "● Disponível no catálogo") + "</p></div></div>" +
+          '<p class="muted small">' + (p.estoqueIlimitado === false
+            ? "📦 Estoque: " + Math.max(0, Math.floor(Number(p.estoqueQtd) || 0)) +
+              (Number(p.estoqueQtd) === 1 ? " disponível" : " disponíveis")
+            : "📦 Estoque ilimitado") + "</p>" +
+          '<p class="status" style="color:' +
+            (p.disponivel === false ||
+              (p.estoqueIlimitado === false && !(Number(p.estoqueQtd) > 0))
+              ? "var(--red)" : "var(--green)") + '">' +
+          (p.disponivel === false ? "○ Indisponível"
+            : (p.estoqueIlimitado === false && !(Number(p.estoqueQtd) > 0))
+              ? "○ Esgotado no catálogo (estoque zerado)"
+              : "● Disponível no catálogo") + "</p></div></div>" +
           '<div class="row" style="margin-top:.7rem"><button class="btn" data-toggle-produto="' + esc(p.id) + '">' +
           (p.disponivel === false ? "Tornar disponível" : "Tornar indisponível") + "</button>" +
           '<button class="btn" data-editar-produto="' + esc(p.id) + '">Editar</button></div></article>';
@@ -3745,6 +3759,22 @@ window.CATALOGO_CONFIG = {
           '<p class="muted small">O cliente escolhe cor e tamanho no catálogo antes de adicionar. Vazio = sem escolha.</p>'
         : "") +
       ingredientesProdutoHtml(p) +
+      // Estoque (v1.36): Ilimitado ligado (padrão) não mostra
+      // quantidade no catálogo e nunca esgota; desligado, vale a
+      // quantidade — baixa sozinha ao vender pelo catálogo e, no 0,
+      // o produto fica esgotado.
+      '<div class="card estoque-card"><h3>📦 Estoque</h3>' +
+      '<label class="check"><input type="checkbox" id="p-estoque-ilimitado"' +
+        (p && p.estoqueIlimitado === false ? "" : " checked") +
+        "> Ilimitado</label>" +
+      '<p class="muted small" id="p-estoque-info"></p>' +
+      '<div id="p-estoque-qtd-wrap">' +
+      campo("Quantidade em estoque",
+        '<input id="p-estoque-qtd" type="number" min="0" max="1000000" step="1" ' +
+        'inputmode="numeric" placeholder="Ex.: 10" value="' +
+        (p && p.estoqueIlimitado === false
+          ? Math.max(0, Math.floor(Number(p.estoqueQtd) || 0)) : "") + '">') +
+      "</div></div>" +
       '<div class="card promo-card"><h3>🔥 Promoção do dia</h3>' +
       (p && promocaoEncerrada(p)
         ? '<p class="muted small">A promoção anterior terminou. Ligue, confira o valor e escolha o tempo para reativar.</p>' : "") +
@@ -3783,6 +3813,15 @@ window.CATALOGO_CONFIG = {
     function sincronizarPromo() { $("p-promo-campos").hidden = !$("p-promo").checked; }
     $("p-promo").onchange = sincronizarPromo;
     sincronizarPromo();
+    function sincronizarEstoque() {
+      var ilimitado = $("p-estoque-ilimitado").checked;
+      $("p-estoque-qtd-wrap").hidden = ilimitado;
+      $("p-estoque-info").textContent = ilimitado
+        ? "Sem controle: o catálogo não mostra quantidade e o produto nunca esgota por estoque."
+        : "O cliente vê quantos tem no catálogo e não compra mais que a quantidade. Ao vender, baixa sozinho; no 0, fica esgotado no catálogo.";
+    }
+    $("p-estoque-ilimitado").onchange = sincronizarEstoque;
+    sincronizarEstoque();
     $("p-voltar").onclick = function () { formAberto = false; render(); };
     if (p) $("p-excluir").onclick = function () {
       if (!confirm('Excluir "' + p.nome + '" do catálogo?')) return;
@@ -3807,7 +3846,20 @@ window.CATALOGO_CONFIG = {
         if (precoPromo >= precoNormal) return alert("O valor da promoção precisa ser menor que o preço normal.");
         if (fimPromo <= now) return alert("Escolha por quanto tempo a promoção vale.");
       }
+      var estoqueIlimitado = $("p-estoque-ilimitado").checked;
+      var estoqueQtd = Math.max(0, Math.floor(Number(p && p.estoqueQtd) || 0));
+      if (!estoqueIlimitado) {
+        var qtdTexto = $("p-estoque-qtd").value.trim();
+        estoqueQtd = Number(qtdTexto);
+        if (!qtdTexto || !isFinite(estoqueQtd) ||
+            Math.floor(estoqueQtd) !== estoqueQtd ||
+            estoqueQtd < 0 || estoqueQtd > 1000000) {
+          return alert("Informe a quantidade em estoque (0 ou mais), ou ligue o Ilimitado.");
+        }
+      }
       var fields = {
+        estoqueIlimitado: estoqueIlimitado,
+        estoqueQtd: estoqueQtd,
         estabelecimentoId: session.uid, nome: texto($("p-nome").value),
         descricao: texto($("p-descricao").value), preco: precoNormal,
         promocaoAtiva: promoLigada,
