@@ -914,6 +914,32 @@ window.CATALOGO_CONFIG = {
   function entregaGratisComanda(c) {
     return !!(c && c.entregaGratis === true);
   }
+  // Localizador por aplicativo (Maxx, 2026-12-27): só na comanda
+  // MANUAL, na área do localizador, o lojista pode marcar iFood ou
+  // 99 (botões empilhados). Sem marcar nada, não é nenhum dos dois;
+  // tocar de novo no marcado desmarca. É só uma informação, e a
+  // comanda sai com o nome e a cor. Gravado em localizadorApp:
+  // "99" | "ifood" | "" (nenhum dos dois / antiga / catálogo).
+  function normalizarLocalizadorApp(app) {
+    var a = relTexto(app).toLowerCase();
+    return a === "99" || a === "ifood" ? a : "";
+  }
+  function rotuloLocalizadorApp(app) {
+    var a = normalizarLocalizadorApp(app);
+    return a === "99" ? "99" : a === "ifood" ? "iFood" : "";
+  }
+  function localizadorCombinacaoValida(localizador, app) {
+    return !relTexto(localizador) || !!normalizarLocalizadorApp(app);
+  }
+  function localizadorAppParaGravar(localizador, app) {
+    return normalizarLocalizadorApp(app);
+  }
+  function resumoLocalizador(c) {
+    var numero = relTexto(c && c.localizador);
+    var nome = rotuloLocalizadorApp(c && c.localizadorApp);
+    if (!numero) return nome;
+    return nome ? nome + ": " + numero : numero;
+  }
   // Interruptores + valores da loja, com migração de leitura:
   // valor > 0 sem o campo do interruptor = ligado (loja antiga).
   function camposPedidoMinimoDe(p) {
@@ -1430,6 +1456,7 @@ window.CATALOGO_CONFIG = {
         bairro: "Centro", origem: "catalogo", itens: "", itensDetalhe: [],
         subtotal: 0, valorPedido: 0, taxaEntrega: 4, total: 0,
         formaPagamento: "Pix", trocoPara: 0, observacoes: "", localizador: "",
+        localizadorApp: "",
         tipoEntrega: "entrega", codigoRetirada: "", status: "aceito",
         cupomCodigo: "", cupomDesconto: 0, entregaGratis: false,
         avaliacaoNota: 0, avaliacaoTexto: "", avaliacaoEmMillis: 0,
@@ -1454,7 +1481,8 @@ window.CATALOGO_CONFIG = {
       subtotal: 55.8, valorPedido: 55.8, total: 54.22,
       cupomCodigo: "BEMVINDO10", cupomDesconto: 5.58,
       formaPagamento: "Dinheiro", trocoPara: 100,
-      observacoes: "Pedido de demonstração.", localizador: "1234" });
+      observacoes: "Pedido de demonstração.", localizador: "1234",
+      localizadorApp: "ifood" });
     comanda("demo-pedido-pronto", {
       clienteNome: "Cliente Pronto (demonstração)", status: "pronto",
       itens: "1x Pizza exemplo grande — R$ 49,90",
@@ -2793,6 +2821,64 @@ window.CATALOGO_CONFIG = {
           esc(horaLabel(avaliacao.emMillis)) + ")</span>" : "") + "</p>";
   }
 
+  // Selo colorido do aplicativo do localizador: 99 amarelo (texto
+  // preto) ou iFood vermelho (texto branco). "" em comanda antiga.
+  function localizadorSeloHtml(app) {
+    var a = normalizarLocalizadorApp(app);
+    if (!a) return "";
+    var estilo = a === "99"
+      ? "background:#FFD400;color:#111"
+      : "background:#EA1D2C;color:#fff";
+    return '<span style="display:inline-block;padding:.12rem .6rem;' +
+      'border-radius:8px;font-weight:800;' + estilo + '">' +
+      esc(rotuloLocalizadorApp(a)) + "</span>";
+  }
+  function localizadorLinhaHtml(c) {
+    var a = normalizarLocalizadorApp(c && c.localizadorApp);
+    if (!texto(c && c.localizador) && !a) return "";
+    var cor = a === "ifood" ? "#FF6B6B" : "#FFD400";
+    return '<p style="margin:.35rem 0"><span class="muted">Localizador:</span> ' +
+      (a ? localizadorSeloHtml(a) + " " : "") +
+      (texto(c.localizador)
+        ? '<strong style="color:' + cor + '">' + esc(c.localizador) +
+          "</strong>" : "") + "</p>";
+  }
+  // Dois botões empilhados (99 em cima, iFood embaixo), só na
+  // comanda manual. O marcado fica na cor cheia com "✓"; tocar de
+  // novo desmarca (nenhum dos dois).
+  function localizadorSeletorHtml(prefixo, appAtual) {
+    function botao(app, rotulo, corCheia, corTextoCheio, corTextoApagado) {
+      var sel = normalizarLocalizadorApp(appAtual) === app;
+      return '<button class="btn btn-bloco" type="button" id="' + prefixo +
+        "-" + app + '" data-loc-app="' + app + '" style="margin-bottom:.5rem;' +
+        (sel ? "background:" + corCheia + ";color:" + corTextoCheio
+             : "background:var(--card2);color:" + corTextoApagado) +
+        '">' + (sel ? "\u2713 " : "") + rotulo + "</button>";
+    }
+    return botao("99", "99", "#FFD400", "#111", "#FFD400") +
+      botao("ifood", "iFood", "#EA1D2C", "#fff", "#FF6B6B");
+  }
+  function ligarLocalizadorSeletor(prefixo, estado) {
+    function pintar() {
+      [["99", "99", "#FFD400", "#111", "#FFD400"],
+       ["ifood", "iFood", "#EA1D2C", "#fff", "#FF6B6B"]].forEach(function (cfg) {
+        var b = $(prefixo + "-" + cfg[0]);
+        if (!b) return;
+        var sel = estado.app === cfg[0];
+        b.textContent = (sel ? "\u2713 " : "") + cfg[1];
+        b.style.background = sel ? cfg[2] : "var(--card2)";
+        b.style.color = sel ? cfg[3] : cfg[4];
+      });
+    }
+    ["99", "ifood"].forEach(function (app) {
+      var b = $(prefixo + "-" + app);
+      if (b) b.onclick = function () {
+        estado.app = estado.app === app ? "" : app; pintar();
+      };
+    });
+    pintar();
+  }
+
   // Código do pedido mostrado ao cliente: SÓ NÚMEROS (6 dígitos),
   // derivado de forma estável do ID do documento (hash FNV-1a) — o
   // mesmo pedido sempre mostra o mesmo código, sem campo novo no
@@ -2808,6 +2894,26 @@ window.CATALOGO_CONFIG = {
     }
     return String(100000 + (h % 900000));
   }
+  // Sequência do dia (Maxx, 2026-12-27): *1, *2, *3... na ordem de
+  // criação das comandas da loja naquele dia, recomeçando no dia
+  // seguinte. Calculado da lista carregada, sem campo novo.
+  function sequenciaComanda(c) {
+    var quando = num(c && c.createdAtMillis);
+    if (!quando) return "";
+    var dia = new Date(quando);
+    var numero = 1;
+    comandas.forEach(function (x) {
+      var t = num(x.createdAtMillis);
+      if (!t || x === c) return;
+      var d = new Date(t);
+      if (d.getFullYear() !== dia.getFullYear() ||
+          d.getMonth() !== dia.getMonth() ||
+          d.getDate() !== dia.getDate()) return;
+      if (t < quando || (t === quando &&
+          String(x.id) < String(c.id))) numero++;
+    });
+    return "*" + numero;
+  }
 
   /* ---------------- pedidos ---------------- */
   function renderPedidos() {
@@ -2820,7 +2926,9 @@ window.CATALOGO_CONFIG = {
         return codigoPedidoNumerico(c.id).indexOf(q) >= 0 ||
           texto(c.codigoRetirada).indexOf(q) >= 0 ||
           texto(c.clienteNome).toLowerCase().indexOf(q) >= 0 ||
-          texto(c.clienteTelefone).indexOf(q) >= 0;
+          texto(c.clienteTelefone).indexOf(q) >= 0 ||
+          texto(c.localizador).toLowerCase().indexOf(q) >= 0 ||
+          rotuloLocalizadorApp(c.localizadorApp).toLowerCase().indexOf(q) >= 0;
       }
       if (filtroPedidos === "aceitos") return c.status === "novo" || c.status === "aceito";
       // Saiu pela loja (sem motoboy) continua "em andamento", não "com o motoboy".
@@ -2842,7 +2950,9 @@ window.CATALOGO_CONFIG = {
           '" data-filtro="' + f[0] + '">' + f[1] + "</button>";
       }).join("") + "</div>" +
       (lista.length ? '<div class="grid">' + lista.map(function (c) {
-        return '<article class="card"><div class="top-row"><strong>' + esc(c.clienteNome || "Cliente") +
+        return '<article class="card"><div class="top-row"><strong>' +
+          esc((sequenciaComanda(c) ? sequenciaComanda(c) + "  " : "") +
+            (c.clienteNome || "Cliente")) +
           '</strong><span class="price">' + brl(num(c.total)) + "</span></div>" +
           '<div class="status st-' + esc(c.status) + '">' + esc(statusLabel(c.status, c)) + "</div>" +
           (ehRetirada(c)
@@ -2853,6 +2963,7 @@ window.CATALOGO_CONFIG = {
           esc(c.origem === "catalogo" ? "Catálogo online" : "Manual") +
           (!ehRetirada(c) && c.bairro ? " • " + esc(c.bairro) : "") + "</p>" +
           '<p style="white-space:pre-line">' + esc(itensTexto(c)) + "</p>" +
+          localizadorLinhaHtml(c) +
           cupomLinhaHtml(c) + avaliacaoLinhaHtml(c) +
           '<div class="row"><button class="btn" data-abrir="' + esc(c.id) +
           '" style="flex:1">Abrir pedido</button>' +
@@ -3188,6 +3299,9 @@ window.CATALOGO_CONFIG = {
     formAberto = true;
     var terminal = ["entregue", "cancelada"].indexOf(c.status) >= 0;
     var acoes = "";
+    if (!terminal) {
+      acoes += '<button class="btn btn-primario" data-acao="editar">\u270E Editar comanda</button>';
+    }
     // Aceite automático: sem botão Aceitar; "novo" antigo = aceito.
     if (c.status === "novo" || c.status === "aceito") acoes += '<button class="btn btn-laranja" data-acao="preparo">Começar preparo</button>';
     if (c.status === "em_preparo") acoes += '<button class="btn btn-verde" data-acao="pronto">Marcar pronto</button>';
@@ -3209,7 +3323,9 @@ window.CATALOGO_CONFIG = {
     acoes += '<button class="btn" data-acao="imprimir">Imprimir comanda</button>';
     if (!terminal) acoes += '<button class="btn btn-vermelho" data-acao="cancelar">Cancelar pedido</button>';
     acoes += '<button class="btn btn-vermelho" data-acao="excluir">Excluir comanda</button>';
-    $("main").innerHTML = titulo("Pedido de " + (c.clienteNome || "cliente"),
+    $("main").innerHTML = titulo(
+        (sequenciaComanda(c) ? sequenciaComanda(c) + "  " : "") +
+        "Pedido de " + (c.clienteNome || "cliente"),
         "Pedido " + codigoPedidoNumerico(c.id) + " • " +
         statusLabel(c.status, c) + " • " + horaLabel(num(c.createdAtMillis))) +
       (ehRetirada(c)
@@ -3249,12 +3365,12 @@ window.CATALOGO_CONFIG = {
           (num(c.saiuEmMillis) ? " às " + esc(horaLabel(num(c.saiuEmMillis))) : "") +
           ". Ao chegar, toque em ✓ Entregue.</p>"
         : !ehRetirada(c) && c.motoboyNome ? "<p>Motoboy: <strong>" + esc(c.motoboyNome) + "</strong></p>" : "") +
-      (terminal || ehRetirada(c) ? "" :
-        campo("Localizador (número do aplicativo iFood/99)",
-          '<input id="d-localizador" maxlength="40" value="' + esc(c.localizador || "") + '">') +
-        '<button class="btn btn-bloco" id="salvar-localizador">Salvar localizador</button>') +
+      localizadorLinhaHtml(c) +
       "</section></div>" +
-      (acoes ? '<div class="card"><h3>Ações</h3><div class="row">' + acoes + "</div></div>" : "");
+      // Botões de baixo da comanda em duas colunas (Maxx, 2026-12-27).
+      (acoes ? '<div class="card"><h3>Ações</h3>' +
+        '<div style="display:grid;grid-template-columns:1fr 1fr;gap:.6rem">' +
+        acoes + "</div></div>" : "");
     $("voltar").onclick = function () { detalheId = null; formAberto = false; render(); };
     if (ehProdutos()) {
       var mostrarCpf = function (digitos) {
@@ -3277,14 +3393,14 @@ window.CATALOGO_CONFIG = {
         });
       }
     }
-    var salvarLoc = $("salvar-localizador");
-    if (salvarLoc) salvarLoc.onclick = function () {
-      atualizarComanda(c, { localizador: texto($("d-localizador").value) }, "Localizador salvo.");
-    };
     document.querySelectorAll("[data-acao]").forEach(function (b) {
       b.onclick = function () {
         var acao = b.getAttribute("data-acao");
-        var loc = $("d-localizador") ? texto($("d-localizador").value) : texto(c.localizador);
+        var loc = texto(c.localizador);
+        var locApp = localizadorAppParaGravar(loc, c.localizadorApp);
+        if (acao === "editar") {
+          return renderEditarComanda(c);
+        }
         if (acao === "notificar") {
           // Só abre o WhatsApp do cliente com a mensagem pronta (não
           // despacha nem grava nada; plano vencido não bloqueia).
@@ -3292,7 +3408,8 @@ window.CATALOGO_CONFIG = {
         }
         if (acao === "imprimir") {
           // Imprime com o localizador como está na tela, mesmo sem salvar.
-          return escolherLarguraBobina(Object.assign({}, c, { localizador: loc }));
+          return escolherLarguraBobina(Object.assign({}, c,
+            { localizador: loc, localizadorApp: locApp }));
         }
         if (acao === "excluir") {
           return excluirComanda(c);
@@ -3300,7 +3417,8 @@ window.CATALOGO_CONFIG = {
         if (acao === "cancelar") {
           if (!confirm("Cancelar este pedido?")) return;
           pararSom();
-          return atualizarComanda(c, { status: "cancelada", localizador: loc }, "Pedido cancelado.");
+          return atualizarComanda(c, { status: "cancelada",
+            localizador: loc, localizadorApp: locApp }, "Pedido cancelado.");
         }
         // Concluir pedido existente (entregue pela loja / retirada) não é
         // aceitar pedido novo: plano vencido/suspenso não bloqueia.
@@ -3313,7 +3431,8 @@ window.CATALOGO_CONFIG = {
               (c.clienteNome || "cliente") + " será marcado como entregue" + aviso)) return;
           pararSom();
           return atualizarComanda(c, { status: "entregue",
-            deliveredAtMillis: Date.now(), entreguePor: "loja", localizador: loc },
+            deliveredAtMillis: Date.now(), entreguePor: "loja",
+            localizador: loc, localizadorApp: locApp },
             "Pedido marcado como entregue.");
         }
         if (acao === "retirar") {
@@ -3329,9 +3448,10 @@ window.CATALOGO_CONFIG = {
           pararSom();
           atualizarComanda(c, { status: "em_preparo",
             acceptedAtMillis: num(c.acceptedAtMillis) || num(c.createdAtMillis) || Date.now(),
-            localizador: loc }, "Em preparo.");
+            localizador: loc, localizadorApp: locApp }, "Em preparo.");
         } else if (acao === "pronto") {
-          atualizarComanda(c, { status: "pronto", localizador: loc },
+          atualizarComanda(c, { status: "pronto", localizador: loc,
+            localizadorApp: locApp },
             ehRetirada(c) ? "Pronto para retirar. Código: " + (c.codigoRetirada || "")
               : "Pedido pronto.");
         } else if (bloquearSePlano()) {
@@ -3350,7 +3470,8 @@ window.CATALOGO_CONFIG = {
             pararSom();
             atualizarComanda(c, { status: "a_caminho", saiuPorLoja: true,
               motoboyId: "", motoboyNome: "", saiuEmMillis: Date.now(),
-              localizador: loc }, "Pedido saiu para entrega (sem motoboy).");
+              localizador: loc, localizadorApp: locApp },
+              "Pedido saiu para entrega (sem motoboy).");
           };
           janelaDespacho(comAplicativoDisponivel(c),
             "A comanda vai para o aplicativo do motoboy.",
@@ -3363,7 +3484,8 @@ window.CATALOGO_CONFIG = {
                 if (m.semAplicativo) return sairSemAplicativo();
                 atualizarComanda(c, { status: "enviado_motoboy",
                   motoboyId: m.id || null, motoboyNome: m.nome,
-                  saiuPorLoja: false, saiuEmMillis: 0, localizador: loc },
+                  saiuPorLoja: false, saiuEmMillis: 0, localizador: loc,
+                  localizadorApp: locApp },
                   "Comanda enviada para o motoboy.");
               });
             },
@@ -3418,6 +3540,10 @@ window.CATALOGO_CONFIG = {
     }
     function separador() { linhas.push('<div class="imp-sep"></div>'); }
     linhas.push('<div class="imp-loja">' + esc(lojaNome || "Loja") + "</div>");
+    if (sequenciaComanda(c)) {
+      linhas.push('<div class="imp-centro imp-codigo">Comanda ' +
+        esc(sequenciaComanda(c)) + "</div>");
+    }
     linhas.push('<div class="imp-centro imp-codigo">Pedido ' +
       codigoPedidoNumerico(c.id) + "</div>");
     if (num(c.createdAtMillis)) {
@@ -3497,10 +3623,17 @@ window.CATALOGO_CONFIG = {
       var troco = num(c.trocoPara) - num(c.total);
       if (troco > 0) linha("Troco", brl(Math.round(troco * 100) / 100));
     }
-    if (texto(c.localizador)) {
+    if (texto(c.localizador) || rotuloLocalizadorApp(c.localizadorApp)) {
       separador();
-      linhas.push('<div class="imp-destaque">Localizador: ' +
-        esc(c.localizador) + "</div>");
+      // Bobina é preto e branco: o aplicativo vai escrito.
+      linhas.push('<div class="imp-destaque">' +
+        (texto(c.localizador)
+          ? "Localizador" +
+            (rotuloLocalizadorApp(c.localizadorApp)
+              ? " " + esc(rotuloLocalizadorApp(c.localizadorApp)) : "") +
+            ": " + esc(c.localizador)
+          : "Origem: " + esc(rotuloLocalizadorApp(c.localizadorApp))) +
+        "</div>");
     }
     if (texto(c.observacoes)) {
       separador();
@@ -3554,11 +3687,131 @@ window.CATALOGO_CONFIG = {
       return normalizarBusca(b.nome).indexOf(q) >= 0;
     });
   }
+
+  // Editar comanda (Maxx, 2026-12-27): corrige os dados de uma
+  // comanda ainda não finalizada. Status, motoboy, origem, código
+  // de retirada e cupom não mudam aqui.
+  function renderEditarComanda(c) {
+    formAberto = true;
+    var retirada = ehRetirada(c);
+    var localizadorAppEstado = {
+      app: normalizarLocalizadorApp(c.localizadorApp) };
+    var itensOriginais = itensTexto(c);
+    function selPagamento(valor) {
+      return texto(c.formaPagamento) === valor ? " selected" : "";
+    }
+    $("main").innerHTML = titulo(
+        "Editar comanda" +
+          (sequenciaComanda(c) ? " " + sequenciaComanda(c) : ""),
+        "Confira e salve. O status da comanda não muda.") +
+      '<form id="form-editar" class="card"><div class="grid-2"><div>' +
+      campo("Nome do cliente *",
+        '<input id="e-cliente" required value="' + esc(c.clienteNome || "") + '">') +
+      campo("Telefone / WhatsApp",
+        '<input id="e-telefone" type="tel" value="' + esc(c.clienteTelefone || "") + '">') +
+      (retirada ? "" :
+        campo("Endereço completo *",
+          '<input id="e-endereco" value="' + esc(c.endereco || "") + '">') +
+        campo("Bairro",
+          '<input id="e-bairro" value="' + esc(c.bairro || "") + '">') +
+        campo("Complemento",
+          '<input id="e-complemento" value="' + esc(c.complemento || "") + '">') +
+        campo("Ponto de referência",
+          '<input id="e-referencia" value="' + esc(c.referencia || "") + '">')) +
+      '</div><div>' +
+      campo("Itens do pedido",
+        '<textarea id="e-itens">' + esc(itensOriginais) + "</textarea>") +
+      campo("Valor do pedido (R$)",
+        '<input id="e-valor" inputmode="decimal" value="' +
+          moneyInput(num(c.subtotal || c.valorPedido)) + '">') +
+      (retirada ? "" :
+        campo("Taxa de entrega (R$)",
+          '<input id="e-taxa" inputmode="decimal" value="' +
+            moneyInput(num(c.taxaEntrega)) + '">')) +
+      '<p class="total-manual">Total: <span class="valor" id="e-total"></span></p>' +
+      campo("Forma de pagamento",
+        '<select id="e-pagamento">' +
+        '<option' + selPagamento("Pix") + ">Pix</option>" +
+        '<option' + selPagamento("Cartão") + ">Cartão</option>" +
+        '<option' + selPagamento("Dinheiro") + ">Dinheiro</option></select>") +
+      campo("Troco para (só dinheiro)",
+        '<input id="e-troco" inputmode="decimal" value="' +
+          moneyInput(num(c.trocoPara)) + '">') +
+      (retirada ? "" :
+        campo("Localizador — de qual aplicativo? (sem marcar = nenhum dos dois)",
+          localizadorSeletorHtml("e-loc", localizadorAppEstado.app) +
+          '<input id="e-localizador" maxlength="40" ' +
+          'placeholder="Número do localizador (ex.: 98776578)" value="' +
+          esc(c.localizador || "") + '">')) +
+      campo("Observações",
+        '<input id="e-obs" value="' + esc(c.observacoes || "") + '">') +
+      "</div></div>" +
+      '<div class="row"><button class="btn" type="button" id="e-voltar">Voltar sem salvar</button>' +
+      '<button class="btn btn-primario" type="submit">Salvar alterações</button></div></form>';
+    function atualizarTotalEditar() {
+      var subtotal = parseMoney($("e-valor").value);
+      var taxa = retirada ? 0 : parseMoney($("e-taxa").value);
+      var desconto = Math.min(num(c.cupomDesconto), subtotal);
+      $("e-total").textContent = brl(
+        Math.max(0, subtotal - desconto) + taxa) +
+        (desconto > 0 ? " (cupom -" + brl(desconto) + ")" : "");
+    }
+    $("e-valor").addEventListener("input", atualizarTotalEditar);
+    if ($("e-taxa")) $("e-taxa").addEventListener("input", atualizarTotalEditar);
+    atualizarTotalEditar();
+    ligarLocalizadorSeletor("e-loc", localizadorAppEstado);
+    $("e-voltar").onclick = function () { formAberto = false; render(); };
+    $("form-editar").onsubmit = function (ev) {
+      ev.preventDefault();
+      if (!texto($("e-cliente").value) ||
+          (!retirada && !texto($("e-endereco").value))) {
+        return alert(retirada
+          ? "Preencha pelo menos o nome do cliente."
+          : "Preencha pelo menos o nome do cliente e o endereço.");
+      }
+      var loc = retirada ? "" : texto($("e-localizador").value);
+      if (!localizadorCombinacaoValida(loc, localizadorAppEstado.app)) {
+        return alert("Escolha se o localizador é da 99 ou do iFood.");
+      }
+      var subtotal = parseMoney($("e-valor").value);
+      var taxa = retirada ? 0 : parseMoney($("e-taxa").value);
+      var desconto = Math.min(num(c.cupomDesconto), subtotal);
+      var itensTextoNovo = texto($("e-itens").value);
+      var fields = {
+        clienteNome: texto($("e-cliente").value),
+        clienteTelefone: texto($("e-telefone").value),
+        itens: itensTextoNovo,
+        subtotal: subtotal, valorPedido: subtotal,
+        taxaEntrega: taxa,
+        total: Math.max(0, subtotal - desconto) + taxa,
+        formaPagamento: $("e-pagamento").value,
+        trocoPara: $("e-pagamento").value === "Dinheiro"
+          ? parseMoney($("e-troco").value) : 0,
+        observacoes: texto($("e-obs").value),
+        localizador: loc,
+        localizadorApp: retirada ? ""
+          : localizadorAppParaGravar(loc, localizadorAppEstado.app)
+      };
+      if (!retirada) {
+        fields.endereco = texto($("e-endereco").value);
+        fields.bairro = texto($("e-bairro").value);
+        fields.complemento = texto($("e-complemento").value);
+        fields.referencia = texto($("e-referencia").value);
+      }
+      if (itensTextoNovo !== texto(itensOriginais)) {
+        fields.itensDetalhe = [];
+      }
+      formAberto = false;
+      atualizarComanda(c, fields, "Comanda atualizada.");
+    };
+  }
+
   function renderNovaComanda() {
     if (bloquearSePlano()) return;
     formAberto = true;
     var ativos = bairros.filter(function (b) { return b.ativo !== false; });
     var bairroEscolhido = null; // {id, nome, taxa} escolhido na janela
+    var localizadorAppEstado = { app: "" };
     $("main").innerHTML = titulo("Nova comanda manual",
         "Entrega: ao enviar, escolha com aplicativo (motoboy) ou sem aplicativo (sai pela loja); retirada gera código para o balcão.") +
       '<form id="form-comanda" class="card">' +
@@ -3587,7 +3840,10 @@ window.CATALOGO_CONFIG = {
       campo("Forma de pagamento", '<select id="n-pagamento"><option>Pix</option><option>Cartão</option><option>Dinheiro</option></select>') +
       campo("Troco para (só dinheiro)", '<input id="n-troco" inputmode="decimal">') +
       '<div id="n-localizador-campo">' +
-      campo("Localizador (iFood/99)", '<input id="n-localizador" maxlength="40">') + "</div>" +
+      campo("Localizador — de qual aplicativo? (sem marcar = nenhum dos dois)",
+        localizadorSeletorHtml("n-loc", "") +
+        '<input id="n-localizador" maxlength="40" ' +
+        'placeholder="Número do localizador (ex.: 98776578)">') + "</div>" +
       campo("Observações", '<input id="n-obs">') +
       "</div></div>" +
       '<div class="row"><button class="btn" type="button" id="n-voltar">Voltar</button>' +
@@ -3649,6 +3905,7 @@ window.CATALOGO_CONFIG = {
         });
     }
     $("n-bairro-btn").onclick = escolherBairro;
+    ligarLocalizadorSeletor("n-loc", localizadorAppEstado);
     $("n-valor").addEventListener("input", atualizarTotalManual);
     $("n-taxa").addEventListener("input", atualizarTotalManual);
     atualizarTotalManual();
@@ -3672,6 +3929,11 @@ window.CATALOGO_CONFIG = {
         alert("Informe o endereço de entrega, ou escolha Retirada no local.");
         return;
       }
+      if (!retirada && !localizadorCombinacaoValida(
+          texto($("n-localizador").value), localizadorAppEstado.app)) {
+        alert("Escolha se o localizador é da 99 ou do iFood.");
+        return;
+      }
       // semAplicativo: comanda manual já nasce "saiu para entrega"
       // pela loja (a_caminho + saiuPorLoja), igual ao app.
       var salvar = function (m, semAplicativo) {
@@ -3693,6 +3955,8 @@ window.CATALOGO_CONFIG = {
           formaPagamento: $("n-pagamento").value, trocoPara: parseMoney($("n-troco").value),
           observacoes: texto($("n-obs").value),
           localizador: retirada ? "" : texto($("n-localizador").value),
+          localizadorApp: retirada ? "" : localizadorAppParaGravar(
+            texto($("n-localizador").value), localizadorAppEstado.app),
           tipoEntrega: retirada ? "retirada" : "entrega", codigoRetirada: codigo,
           status: retirada ? "aceito"
             : semAplicativo ? "a_caminho" : "enviado_motoboy",
