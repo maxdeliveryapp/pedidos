@@ -1649,7 +1649,7 @@ window.CATALOGO_CONFIG = {
     em_preparo: "Em preparo",
     pronto: "Pronto",
     enviado_motoboy: "Saiu para entrega",
-    aceita: "Motoboy aceitou a entrega",
+    aceita: "Saiu para entrega", // motoboy aceita automático (Maxx, 2026-12-28)
     // a_caminho vale com motoboy e também quando a própria loja sai
     // para entregar sem motoboy (saiuPorLoja, sem nome para mostrar).
     a_caminho: "Saiu para entrega",
@@ -1692,13 +1692,9 @@ window.CATALOGO_CONFIG = {
     var retirada = p.tipoEntrega === "retirada";
     if (retirada && status === "pronto") return "Pronto para retirar";
     if (retirada && status === "entregue") return "Retirado";
-    var rotulo = MP_ROTULOS[status] || "Em andamento";
-    var nome = mpTexto(p.motoboyNome, 80);
-    if (nome && !p.saiuPorLoja &&
-        (status === "enviado_motoboy" || status === "aceita" || status === "a_caminho")) {
-      rotulo += " (" + nome + ")";
-    }
-    return rotulo;
+    // Pro cliente é só "Saiu para entrega", sem nome do motoboy
+    // (Maxx, 2026-12-28).
+    return MP_ROTULOS[status] || "Em andamento";
   }
 
   // Normaliza um registro salvo (ou vindo de JSON antigo/adulterado):

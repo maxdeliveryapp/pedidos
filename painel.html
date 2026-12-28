@@ -2743,7 +2743,7 @@ window.CATALOGO_CONFIG = {
     if (s === "a_caminho" && c && c.saiuPorLoja) return "Saiu para entrega (sem motoboy)";
     return { novo: "Aceito", aceito: "Aceito", // "novo" legado = aceito automático em_preparo: "Em preparo",
       pronto: "Pronto", enviado_motoboy: "Enviado ao motoboy", aguardando: "Aguardando motoboy",
-      aceita: "Aceita pelo motoboy", a_caminho: "A caminho", entregue: "Entregue",
+      aceita: "Aceita pelo motoboy", a_caminho: "Saiu para entrega", entregue: "Entregue",
       cancelada: "Cancelada" }[s] || s || "";
   }
   // Código de retirada de 4 dígitos (aleatório, sem os óbvios, sem repetir
@@ -3079,9 +3079,8 @@ window.CATALOGO_CONFIG = {
           });
       });
     }
-    if (vinculados.length === 1) {
-      return Promise.resolve({ id: vinculados[0].id, nome: texto(vinculados[0].nome) });
-    }
+    // Escolher o motoboy é sempre uma opção na hora de enviar,
+    // mesmo com um só vinculado (Maxx, 2026-12-28).
     return new Promise(function (resolve) {
       modal("Enviar para qual motoboy?",
         vinculados.map(function (m, i) {
@@ -3482,11 +3481,13 @@ window.CATALOGO_CONFIG = {
               escolherMotoboy(true).then(function (m) {
                 if (!m) return;
                 if (m.semAplicativo) return sairSemAplicativo();
-                atualizarComanda(c, { status: "enviado_motoboy",
+                // Enviar já atualiza pra saiu para entrega
+                // (Maxx, 2026-12-28), com ou sem aplicativo.
+                atualizarComanda(c, { status: "a_caminho",
                   motoboyId: m.id || null, motoboyNome: m.nome,
-                  saiuPorLoja: false, saiuEmMillis: 0, localizador: loc,
-                  localizadorApp: locApp },
-                  "Comanda enviada para o motoboy.");
+                  saiuPorLoja: false, saiuEmMillis: Date.now(),
+                  localizador: loc, localizadorApp: locApp },
+                  "Saiu para entrega" + (m.nome ? " com " + m.nome : "") + ".");
               });
             },
             sairSemAplicativo);
@@ -3958,10 +3959,11 @@ window.CATALOGO_CONFIG = {
           localizadorApp: retirada ? "" : localizadorAppParaGravar(
             texto($("n-localizador").value), localizadorAppEstado.app),
           tipoEntrega: retirada ? "retirada" : "entrega", codigoRetirada: codigo,
-          status: retirada ? "aceito"
-            : semAplicativo ? "a_caminho" : "enviado_motoboy",
+          // Enviar já é saiu para entrega, com ou sem aplicativo
+          // (Maxx, 2026-12-28).
+          status: retirada ? "aceito" : "a_caminho",
           saiuPorLoja: !!semAplicativo,
-          saiuEmMillis: semAplicativo ? now : 0, entreguePor: "",
+          saiuEmMillis: retirada ? 0 : now, entreguePor: "",
           createdAtMillis: now, updatedAtMillis: now,
           acceptedAtMillis: now, deliveredAtMillis: 0, createdBy: session.uid
         }).then(function () {
@@ -3974,7 +3976,7 @@ window.CATALOGO_CONFIG = {
             toast("Saiu para entrega (sem motoboy).");
             filtroPedidos = "andamento"; // saiu pela loja fica em andamento
           } else {
-            toast("Comanda enviada para o motoboy.");
+            toast("Saiu para entrega com o motoboy.");
             filtroPedidos = "motoboy";
           }
           return atualizar(false);
