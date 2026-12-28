@@ -3853,7 +3853,8 @@ window.CATALOGO_CONFIG = {
       campo("Observações", '<input id="n-obs">') +
       "</div></div>" +
       '<div class="row"><button class="btn" type="button" id="n-voltar">Voltar</button>' +
-      '<button class="btn btn-primario" type="submit" id="n-submit">Enviar comanda para o motoboy</button></div></form>';
+      '<button class="btn btn-primario" type="submit" id="n-submit">Enviar comanda para o motoboy</button></div>' +
+      '<button class="btn btn-bloco" type="button" id="n-ok" style="margin-top:.6rem">OK</button></form>';
     function atualizarTotalManual() {
       var retirada = $("n-tipo").value === "retirada";
       var total = parseMoney($("n-valor").value) +
@@ -3925,10 +3926,18 @@ window.CATALOGO_CONFIG = {
       $("n-endereco").required = !retirada;
       $("n-submit").textContent = retirada
         ? "Salvar retirada e gerar código" : "Enviar comanda para o motoboy";
+      $("n-ok").hidden = retirada;
       atualizarTotalManual();
+    };
+    var soCriarComanda = false;
+    $("n-ok").onclick = function () {
+      soCriarComanda = true;
+      $("form-comanda").requestSubmit();
     };
     $("form-comanda").onsubmit = function (ev) {
       ev.preventDefault();
+      var soCriar = soCriarComanda;
+      soCriarComanda = false;
       if (bloquearSePlano()) return;
       var retirada = $("n-tipo").value === "retirada";
       if (!retirada && !texto($("n-endereco").value)) {
@@ -3942,14 +3951,14 @@ window.CATALOGO_CONFIG = {
       }
       // semAplicativo: comanda manual já nasce "saiu para entrega"
       // pela loja (a_caminho + saiuPorLoja), igual ao app.
-      var salvar = function (m, semAplicativo) {
+      var salvar = function (m, semAplicativo, soCriar) {
         var now = Date.now(), subtotal = parseMoney($("n-valor").value);
         var taxa = retirada ? 0 : parseMoney($("n-taxa").value);
         var codigo = retirada ? gerarCodigoRetirada() : "";
         createDoc("comandas", null, {
           estabelecimentoId: session.uid,
-          motoboyId: retirada || semAplicativo ? null : (m.id || null),
-          motoboyNome: retirada || semAplicativo ? "" : m.nome,
+          motoboyId: retirada || semAplicativo || soCriar ? null : (m.id || null),
+          motoboyNome: retirada || semAplicativo || soCriar ? "" : m.nome,
           clienteNome: texto($("n-cliente").value), clienteTelefone: texto($("n-telefone").value),
           endereco: retirada ? "" : texto($("n-endereco").value),
           complemento: retirada ? "" : texto($("n-complemento").value),
@@ -3966,9 +3975,9 @@ window.CATALOGO_CONFIG = {
           tipoEntrega: retirada ? "retirada" : "entrega", codigoRetirada: codigo,
           // Enviar já é saiu para entrega, com ou sem aplicativo
           // (Maxx, 2026-12-28).
-          status: retirada ? "aceito" : "a_caminho",
+          status: retirada ? "aceito" : soCriar ? "pronto" : "a_caminho",
           saiuPorLoja: !!semAplicativo,
-          saiuEmMillis: retirada ? 0 : now, entreguePor: "",
+          saiuEmMillis: retirada || soCriar ? 0 : now, entreguePor: "",
           createdAtMillis: now, updatedAtMillis: now,
           acceptedAtMillis: now, deliveredAtMillis: 0, createdBy: session.uid
         }).then(function () {
@@ -3977,6 +3986,9 @@ window.CATALOGO_CONFIG = {
             filtroPedidos = "aceitos";
             alert("Código de retirada: " + codigo +
               "\nInforme este código ao cliente. Ele deve dizê-lo no balcão para retirar o pedido.");
+          } else if (soCriar) {
+            toast("Comanda criada. Envie para o motoboy quando quiser.");
+            filtroPedidos = "andamento";
           } else if (semAplicativo) {
             toast("Saiu para entrega (sem motoboy).");
             filtroPedidos = "andamento"; // saiu pela loja fica em andamento
@@ -3988,6 +4000,7 @@ window.CATALOGO_CONFIG = {
         }).catch(function (e) { alert(erroAmigavel(e)); });
       };
       if (retirada) salvar({ id: "", nome: "" }, false);
+      else if (soCriar) salvar({ id: "", nome: "" }, false, true);
       else {
         // Mesma janela do detalhe: com aplicativo escolhe o motoboy
         // (inclusive o aviso sem motoboy, com alternativa sem
