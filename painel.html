@@ -284,6 +284,7 @@ window.CATALOGO_CONFIG = {
   var session = null;      // {uid,email,idToken,refreshToken,expiresAt,nome,codigoPareamento}
   var perfil = null;       // documento estabelecimentos/{uid}
   var comandas = [], produtos = [], bairros = [], motoboys = [], mensagens = [];
+  var taxasMotoboy = []; // contador de taxas: avulsas e fechamentos
   var ingredientes = [];
   var cupons = [];
   var referencias = [], buscaReferencias = "";
@@ -2622,7 +2623,10 @@ window.CATALOGO_CONFIG = {
         .catch(function () { return referencias; }),
       // Cupons: sem as regras novas, mantém a lista atual.
       queryEquals("cupons", "estabelecimentoId", session.uid, 300)
-        .catch(function () { return cupons; })
+        .catch(function () { return cupons; }),
+      // Taxas avulsas/fechamentos: sem as regras v3.0, mantém a lista.
+      queryEquals("taxasMotoboy", "estabelecimentoId", session.uid, 500)
+        .catch(function () { return taxasMotoboy; })
     ]).then(function (r) {
       comandas = r[0].sort(function (a, b) { return num(b.createdAtMillis) - num(a.createdAtMillis); });
       produtos = r[1].sort(ordenar); bairros = r[2].sort(ordenar);
@@ -2635,6 +2639,7 @@ window.CATALOGO_CONFIG = {
       cupons = r[11].sort(function (a, b) {
         return texto(a.codigo).localeCompare(texto(b.codigo), "pt-BR");
       });
+      taxasMotoboy = r[12] || [];
       referencias = r[10].sort(function (a, b) {
         return texto(a.ruaAtual).localeCompare(texto(b.ruaAtual), "pt-BR") ||
           texto(a.nomeAntigo).localeCompare(texto(b.nomeAntigo), "pt-BR");
@@ -5350,21 +5355,83 @@ window.CATALOGO_CONFIG = {
   }
 
   /* ---------------- motoboys e chat ---------------- */
+
+  // Contador de taxas do motoboy (Maxx, 2026-12-28): total de todos
+  // na parte superior, o de cada um na frente do nome, botão Taxa
+  // (avulsa, descrição opcional) e Fechar (encerra e inicia um novo;
+  // não vira por dia, trabalho depois da meia-noite continua junto).
+  function ultimoFechamentoTaxas(motoboyId) {
+    var ultimo = 0;
+    taxasMotoboy.forEach(function (t) {
+      if (t.motoboyId === motoboyId && t.tipo === "fechamento") {
+        ultimo = Math.max(ultimo, num(t.createdAtMillis));
+      }
+    });
+    return ultimo;
+  }
+  function avulsasDoPeriodo(motoboyId) {
+    var desde = ultimoFechamentoTaxas(motoboyId);
+    return taxasMotoboy.filter(function (t) {
+      return t.motoboyId === motoboyId && t.tipo === "avulsa" &&
+        num(t.createdAtMillis) > desde;
+    }).sort(function (a, b) {
+      return num(b.createdAtMillis) - num(a.createdAtMillis);
+    });
+  }
+  function totalTaxasMotoboy(motoboyId) {
+    var desde = ultimoFechamentoTaxas(motoboyId);
+    var total = 0;
+    comandas.forEach(function (c) {
+      if (c.motoboyId !== motoboyId || c.status !== "entregue" ||
+          c.saiuPorLoja || c.entreguePor === "loja") return;
+      var quando = num(c.deliveredAtMillis) || num(c.createdAtMillis);
+      if (quando > desde) total += num(c.taxaEntrega);
+    });
+    avulsasDoPeriodo(motoboyId).forEach(function (t) {
+      total += num(t.valor);
+    });
+    return Math.round(total * 100) / 100;
+  }
+  function gravarTaxaMotoboy(m, tipo, valor, descricao, sucesso) {
+    return createDoc("taxasMotoboy", null, {
+      estabelecimentoId: session.uid, motoboyId: m.id,
+      motoboyNome: texto(m.nome), tipo: tipo, valor: valor,
+      descricao: descricao || "", createdAtMillis: Date.now()
+    }).then(function () {
+      toast(sucesso);
+      return atualizar(false);
+    }).catch(function (e) {
+      alert(erroAmigavel(e) + "\n\nSe for erro de permissão, publique as regras v3.0 no Firebase primeiro.");
+    });
+  }
   function renderMotoboys() {
     if (chatMotoboyId) return renderChat();
     var codigo = texto(perfil && perfil.codigoPareamento) || session.codigoPareamento;
+    var totalGeralTaxas = motoboys.reduce(function (soma, m) {
+      return soma + totalTaxasMotoboy(m.id);
+    }, 0);
     $("main").innerHTML = titulo("Motoboys", "Quem recebe as comandas quando o pedido fica pronto.") +
+      '<section class="card"><p class="muted" style="margin:0">Total de taxas (contadores abertos)</p>' +
+      '<div class="codigo">' + brl(totalGeralTaxas) + "</div></section>" +
       '<section class="card"><p class="muted" style="margin:0">Código do estabelecimento</p>' +
       '<div class="codigo">' + esc(codigo || "—") + "</div>" +
       '<p class="muted">O motoboy digita este código ao criar a conta no aplicativo dele. ' +
       "Código privado: não aparece no catálogo.</p></section>" +
       (motoboys.length ? '<div class="grid">' + motoboys.map(function (m) {
         var unread = naoLidas(m.id);
-        return '<article class="card"><strong>' + esc(m.nome || "Motoboy") + "</strong>" +
+        return '<article class="card"><strong>' +
+          esc(brl(totalTaxasMotoboy(m.id)) + "  •  " + (m.nome || "Motoboy")) + "</strong>" +
           '<p class="status" style="color:' + (m.online ? "var(--green)" : "var(--muted)") + '">' +
           (m.online ? "● Online" : "○ Offline") + "</p>" +
           (m.telefone ? '<p class="muted">' + esc(m.telefone) + "</p>" : "") +
           (unread ? '<p style="color:var(--yellow);font-weight:800">' + unread + " mensagem(ns) não lida(s)</p>" : "") +
+          '<div class="row" style="margin-bottom:.6rem"><button class="btn btn-verde" data-taxa="' + esc(m.id) + '">+ Taxa</button>' +
+          '<button class="btn" data-fechar-taxas="' + esc(m.id) + '">Fechar contador</button></div>' +
+          avulsasDoPeriodo(m.id).map(function (t) {
+            return '<p class="muted small">Taxa avulsa ' + brl(num(t.valor)) +
+              (texto(t.descricao) ? " — " + esc(t.descricao) : "") +
+              ' <button class="btn btn-pequeno" data-excluir-taxa="' + esc(t.id) + '">Excluir</button></p>';
+          }).join("") +
           '<button class="btn btn-primario btn-bloco" data-chat="' + esc(m.id) + '">Conversar' +
           (unread ? " (" + unread + ")" : "") + "</button>" +
           '<div class="row" style="margin-top:.6rem"><button class="btn" data-desvincular="' + esc(m.id) + '">Desvincular</button>' +
@@ -5373,6 +5440,51 @@ window.CATALOGO_CONFIG = {
       : '<div class="card"><p class="muted">Nenhum motoboy conectado ainda. Passe o código acima para ele se cadastrar no aplicativo dele.</p></div>');
     document.querySelectorAll("[data-chat]").forEach(function (b) {
       b.onclick = function () { chatMotoboyId = b.getAttribute("data-chat"); render(); };
+    });
+    document.querySelectorAll("[data-taxa]").forEach(function (b) {
+      b.onclick = function () {
+        var m = motoboys.find(function (x) { return x.id === b.getAttribute("data-taxa"); });
+        if (!m) return;
+        modal("Taxa avulsa — " + (m.nome || "Motoboy"),
+          campo("Valor da taxa (R$)", '<input id="taxa-valor" inputmode="decimal" placeholder="Ex.: 7,00">') +
+          campo("Descrição (opcional)", '<input id="taxa-descricao" placeholder="Ex.: corrida extra">') +
+          '<div class="row"><button class="btn" id="taxa-voltar">Voltar</button>' +
+          '<button class="btn btn-primario" id="taxa-adicionar">Adicionar</button></div>',
+          function (box) {
+            box.querySelector("#taxa-voltar").onclick = fecharModal;
+            box.querySelector("#taxa-adicionar").onclick = function () {
+              var valor = parseMoney(box.querySelector("#taxa-valor").value);
+              if (valor <= 0) return alert("Digite o valor da taxa.");
+              var descricao = texto(box.querySelector("#taxa-descricao").value);
+              fecharModal();
+              gravarTaxaMotoboy(m, "avulsa", valor, descricao,
+                "Taxa de " + brl(valor) + " adicionada para " + (m.nome || "motoboy") + ".");
+            };
+          });
+      };
+    });
+    document.querySelectorAll("[data-fechar-taxas]").forEach(function (b) {
+      b.onclick = function () {
+        var m = motoboys.find(function (x) { return x.id === b.getAttribute("data-fechar-taxas"); });
+        if (!m) return;
+        var total = totalTaxasMotoboy(m.id);
+        if (!confirm("Fechar contador de " + (m.nome || "motoboy") + "?\n\n" +
+            "O contador dele está em " + brl(total) + ". Fechar encerra esse " +
+            "período e inicia um contador novo do zero. Não fecha sozinho " +
+            "por dia: só quando você tocar aqui.")) return;
+        gravarTaxaMotoboy(m, "fechamento", total, "",
+          "Contador de " + (m.nome || "motoboy") + " fechado em " + brl(total) + ". Novo contador iniciado.");
+      };
+    });
+    document.querySelectorAll("[data-excluir-taxa]").forEach(function (b) {
+      b.onclick = function () {
+        var t = taxasMotoboy.find(function (x) { return x.id === b.getAttribute("data-excluir-taxa"); });
+        if (!t || !confirm("Excluir taxa avulsa de " + brl(num(t.valor)) + "?")) return;
+        deleteDoc("taxasMotoboy", t.id).then(function () {
+          toast("Taxa avulsa excluída.");
+          return atualizar(false);
+        }).catch(function (e) { alert(erroAmigavel(e)); });
+      };
     });
     document.querySelectorAll("[data-desvincular]").forEach(function (b) {
       b.onclick = function () { desvincularOuExcluir(b.getAttribute("data-desvincular"), false); };
