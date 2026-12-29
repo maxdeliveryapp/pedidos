@@ -3017,7 +3017,10 @@ window.CATALOGO_CONFIG = {
       (c.clienteNome || "cliente") + " (" + statusLabel(c.status, c) +
       ") será APAGADO de verdade.\n\nIsso é diferente de cancelar: " +
       "não dá para desfazer e o pedido some da lista e do histórico.";
-    if (comMotoboy(c)) {
+    if (ehMotoboyManual(c.motoboyId) && comMotoboy(c)) {
+      aviso += "\n\nEle está com " + texto(c.motoboyNome) +
+        " (sem aplicativo): a taxa dessa entrega não entra no contador dele.";
+    } else if (comMotoboy(c)) {
       aviso += "\n\nEle está com o motoboy: a comanda sai do aplicativo " +
         "dele e a taxa não conta nos ganhos dele.";
     } else if (c.status === "entregue" && !ehRetirada(c)) {
@@ -3051,6 +3054,73 @@ window.CATALOGO_CONFIG = {
       } else {
         alert(erroAmigavel(e));
       }
+    });
+  }
+  // Motoboy sem aplicativo (Maxx, 2026-12-29), igual ao app
+  // (MotoboyManualLogic): cadastrado pela loja na aba Motoboys, só
+  // nome/telefone, guardado no campo motoboysManuais do documento
+  // privado da loja (regras v3.0 já aceitam; nunca vai ao espelho
+  // público). Id "manual-..." nunca é o uid de ninguém. Enviar para
+  // ele é o "Sem aplicativo" atribuído: a_caminho, saiuPorLoja
+  // false, motoboyId/Nome dele; ao marcar entregue, entreguePor
+  // "motoboy" e a taxa conta no contador dele.
+  function ehMotoboyManual(id) {
+    return typeof id === "string" && id.indexOf("manual-") === 0 &&
+      id.length > "manual-".length;
+  }
+  function motoboysManuais() {
+    var lista = perfil && Array.isArray(perfil.motoboysManuais)
+      ? perfil.motoboysManuais : [];
+    var vistos = {}, out = [];
+    lista.forEach(function (m) {
+      if (!m || !ehMotoboyManual(m.id) || !texto(m.nome) || vistos[m.id]) return;
+      vistos[m.id] = true;
+      out.push({ id: m.id, nome: texto(m.nome).slice(0, 80),
+        telefone: texto(m.telefone).slice(0, 30),
+        createdAtMillis: num(m.createdAtMillis), semAplicativo: true });
+    });
+    return out.slice(0, 100);
+  }
+  function todosMotoboys() { return motoboys.concat(motoboysManuais()); }
+  function gravarMotoboysManuais(lista, sucesso) {
+    var gravar = lista.map(function (m) {
+      return { id: m.id, nome: texto(m.nome), telefone: texto(m.telefone),
+        createdAtMillis: num(m.createdAtMillis) };
+    });
+    return updateDoc("estabelecimentos", session.uid, {
+      motoboysManuais: gravar, updatedAtMillis: Date.now()
+    }).then(function () {
+      perfil = perfil || {};
+      perfil.motoboysManuais = gravar;
+      toast(sucesso);
+      render();
+    }).catch(function (e) { alert(erroAmigavel(e)); });
+  }
+  // Caminho "Sem aplicativo": sem cadastro manual, resolve direto
+  // { loja: true } (fluxo de sempre, sem perguntar a mais). Com
+  // cadastro, a loja escolhe quem leva ou "Sem motoboy (sai pela
+  // loja)". Voltar resolve null.
+  function escolherSemAplicativo() {
+    var manuais = motoboysManuais();
+    if (!manuais.length) return Promise.resolve({ loja: true });
+    return new Promise(function (resolve) {
+      modal("Quem vai levar? (sem aplicativo)",
+        manuais.map(function (m, i) {
+          return '<button class="btn btn-bloco" style="margin-bottom:.5rem" data-manual="' + i + '">' +
+            esc(m.nome) + " • sem aplicativo</button>";
+        }).join("") +
+        '<button class="btn btn-bloco" style="margin-bottom:.5rem" data-manual="-1">Sem motoboy (sai pela loja)</button>' +
+        '<button class="btn btn-bloco" data-manual="-2">Voltar</button>',
+        function (box) {
+          box.querySelectorAll("[data-manual]").forEach(function (b) {
+            b.onclick = function () {
+              fecharModal();
+              var i = parseInt(b.getAttribute("data-manual"), 10);
+              resolve(i === -2 ? null : i === -1 ? { loja: true }
+                : { id: manuais[i].id, nome: manuais[i].nome });
+            };
+          });
+        });
     });
   }
   // Escolhe o motoboy do despacho "Com aplicativo": 1 vinculado =
@@ -3368,7 +3438,8 @@ window.CATALOGO_CONFIG = {
         ? "<p><strong>Saiu para entrega (sem motoboy)</strong>" +
           (num(c.saiuEmMillis) ? " às " + esc(horaLabel(num(c.saiuEmMillis))) : "") +
           ". Ao chegar, toque em ✓ Entregue.</p>"
-        : !ehRetirada(c) && c.motoboyNome ? "<p>Motoboy: <strong>" + esc(c.motoboyNome) + "</strong></p>" : "") +
+        : !ehRetirada(c) && c.motoboyNome ? "<p>Motoboy: <strong>" + esc(c.motoboyNome) +
+          (ehMotoboyManual(c.motoboyId) ? " (sem aplicativo)" : "") + "</strong></p>" : "") +
       localizadorLinhaHtml(c) +
       "</section></div>" +
       // Botões de baixo da comanda em duas colunas (Maxx, 2026-12-27).
@@ -3427,7 +3498,11 @@ window.CATALOGO_CONFIG = {
         // Concluir pedido existente (entregue pela loja / retirada) não é
         // aceitar pedido novo: plano vencido/suspenso não bloqueia.
         if (acao === "entregue") {
-          var aviso = comMotoboy(c)
+          var comManual = ehMotoboyManual(c.motoboyId) && comMotoboy(c);
+          var aviso = comManual
+            ? " por " + texto(c.motoboyNome) + " (sem aplicativo): " +
+              "a taxa entra no contador dele."
+            : comMotoboy(c)
             ? " Ele já está com o motoboy: a comanda sai do aplicativo dele " +
               "e a taxa não conta nos ganhos dele."
             : " pela loja, sem passar pelo motoboy.";
@@ -3435,7 +3510,8 @@ window.CATALOGO_CONFIG = {
               (c.clienteNome || "cliente") + " será marcado como entregue" + aviso)) return;
           pararSom();
           return atualizarComanda(c, { status: "entregue",
-            deliveredAtMillis: Date.now(), entreguePor: "loja",
+            deliveredAtMillis: Date.now(),
+            entreguePor: ehMotoboyManual(c.motoboyId) ? "motoboy" : "loja",
             localizador: loc, localizadorApp: locApp },
             "Pedido marcado como entregue.");
         }
@@ -3468,18 +3544,36 @@ window.CATALOGO_CONFIG = {
           // no pronto (antes a janela explica); sem aplicativo mantém
           // a confirmação de sempre e depois ✓ Entregue conclui.
           var sairSemAplicativo = function () {
-            if (!confirm("Marcar que o pedido saiu para entrega (sem motoboy)?\n\n" +
-                "O cliente vê \"Saiu para entrega\" no acompanhamento. " +
-                "Quando chegar, toque em ✓ Entregue.")) return;
-            pararSom();
-            atualizarComanda(c, { status: "a_caminho", saiuPorLoja: true,
-              motoboyId: "", motoboyNome: "", saiuEmMillis: Date.now(),
-              localizador: loc, localizadorApp: locApp },
-              "Pedido saiu para entrega (sem motoboy).");
+            escolherSemAplicativo().then(function (destino) {
+              if (!destino) return;
+              if (destino.loja) {
+                if (!confirm("Marcar que o pedido saiu para entrega (sem motoboy)?\n\n" +
+                    "O cliente vê \"Saiu para entrega\" no acompanhamento. " +
+                    "Quando chegar, toque em ✓ Entregue.")) return;
+                pararSom();
+                atualizarComanda(c, { status: "a_caminho", saiuPorLoja: true,
+                  motoboyId: "", motoboyNome: "", saiuEmMillis: Date.now(),
+                  localizador: loc, localizadorApp: locApp },
+                  "Pedido saiu para entrega (sem motoboy).");
+                return;
+              }
+              if (!confirm("Marcar que o pedido saiu para entrega com " +
+                  destino.nome + " (sem aplicativo)?\n\n" +
+                  "O cliente vê \"Saiu para entrega\" no acompanhamento. " +
+                  "Quando ele entregar, toque em ✓ Entregue: a taxa entra " +
+                  "no contador dele.")) return;
+              pararSom();
+              atualizarComanda(c, { status: "a_caminho", saiuPorLoja: false,
+                motoboyId: destino.id, motoboyNome: destino.nome,
+                saiuEmMillis: Date.now(),
+                localizador: loc, localizadorApp: locApp },
+                "Saiu para entrega com " + destino.nome + " (sem aplicativo).");
+            });
           };
           janelaDespacho(comAplicativoDisponivel(c),
             "A comanda vai para o aplicativo do motoboy.",
-            "O pedido sai para entrega pela própria loja, sem motoboy. " +
+            "O pedido sai para entrega sem aplicativo: escolha o motoboy " +
+              "cadastrado sem aplicativo, ou sai pela própria loja. " +
               "Depois é só marcar \"✓ Entregue\".",
             function () {
               pararSom();
@@ -3577,7 +3671,8 @@ window.CATALOGO_CONFIG = {
       if (c.saiuPorLoja && c.status === "a_caminho") {
         linhas.push("<div>Saiu para entrega (sem motoboy)</div>");
       } else if (texto(c.motoboyNome)) {
-        linhas.push("<div>Motoboy: " + esc(c.motoboyNome) + "</div>");
+        linhas.push("<div>Motoboy: " + esc(c.motoboyNome) +
+          (ehMotoboyManual(c.motoboyId) ? " (sem aplicativo)" : "") + "</div>");
       }
     }
     separador();
@@ -3949,16 +4044,18 @@ window.CATALOGO_CONFIG = {
         alert("Escolha se o localizador é da 99 ou do iFood.");
         return;
       }
-      // semAplicativo: comanda manual já nasce "saiu para entrega"
-      // pela loja (a_caminho + saiuPorLoja), igual ao app.
-      var salvar = function (m, semAplicativo, soCriar) {
+      // saiuPelaLoja: comanda manual já nasce "saiu para entrega"
+      // pela loja (a_caminho + saiuPorLoja), igual ao app. Motoboy
+      // sem aplicativo vai em m (id/nome) com saiuPelaLoja false:
+      // nasce saiu para entrega atribuída a ele.
+      var salvar = function (m, saiuPelaLoja, soCriar) {
         var now = Date.now(), subtotal = parseMoney($("n-valor").value);
         var taxa = retirada ? 0 : parseMoney($("n-taxa").value);
         var codigo = retirada ? gerarCodigoRetirada() : "";
         createDoc("comandas", null, {
           estabelecimentoId: session.uid,
-          motoboyId: retirada || semAplicativo || soCriar ? null : (m.id || null),
-          motoboyNome: retirada || semAplicativo || soCriar ? "" : m.nome,
+          motoboyId: retirada || saiuPelaLoja || soCriar ? null : (m.id || null),
+          motoboyNome: retirada || saiuPelaLoja || soCriar ? "" : m.nome,
           clienteNome: texto($("n-cliente").value), clienteTelefone: texto($("n-telefone").value),
           endereco: retirada ? "" : texto($("n-endereco").value),
           complemento: retirada ? "" : texto($("n-complemento").value),
@@ -3976,7 +4073,7 @@ window.CATALOGO_CONFIG = {
           // Enviar já é saiu para entrega, com ou sem aplicativo
           // (Maxx, 2026-12-28).
           status: retirada ? "aceito" : soCriar ? "pronto" : "a_caminho",
-          saiuPorLoja: !!semAplicativo,
+          saiuPorLoja: !!saiuPelaLoja,
           saiuEmMillis: retirada || soCriar ? 0 : now, entreguePor: "",
           createdAtMillis: now, updatedAtMillis: now,
           acceptedAtMillis: now, deliveredAtMillis: 0, createdBy: session.uid
@@ -3989,9 +4086,12 @@ window.CATALOGO_CONFIG = {
           } else if (soCriar) {
             toast("Comanda criada. Envie para o motoboy quando quiser.");
             filtroPedidos = "andamento";
-          } else if (semAplicativo) {
+          } else if (saiuPelaLoja) {
             toast("Saiu para entrega (sem motoboy).");
             filtroPedidos = "andamento"; // saiu pela loja fica em andamento
+          } else if (ehMotoboyManual(m.id)) {
+            toast("Saiu para entrega com " + m.nome + " (sem aplicativo).");
+            filtroPedidos = "motoboy";
           } else {
             toast("Saiu para entrega com o motoboy.");
             filtroPedidos = "motoboy";
@@ -4004,19 +4104,28 @@ window.CATALOGO_CONFIG = {
       else {
         // Mesma janela do detalhe: com aplicativo escolhe o motoboy
         // (inclusive o aviso sem motoboy, com alternativa sem
-        // aplicativo); sem aplicativo já sai pela loja.
+        // aplicativo); sem aplicativo escolhe o motoboy sem
+        // aplicativo ou sai pela loja.
+        var sairSemAplicativo = function () {
+          escolherSemAplicativo().then(function (destino) {
+            if (!destino) return;
+            if (destino.loja) salvar({ id: "", nome: "" }, true);
+            else salvar(destino, false);
+          });
+        };
         janelaDespacho(true,
           "A comanda vai para o aplicativo do motoboy.",
-          "O pedido já sai para entrega pela própria loja, sem " +
-            "motoboy. Depois é só marcar \"✓ Entregue\".",
+          "O pedido já sai para entrega sem aplicativo: escolha o " +
+            "motoboy cadastrado sem aplicativo, ou sai pela própria " +
+            "loja. Depois é só marcar \"✓ Entregue\".",
           function () {
             escolherMotoboy(true).then(function (m) {
               if (!m) return;
-              if (m.semAplicativo) salvar({ id: "", nome: "" }, true);
+              if (m.semAplicativo) sairSemAplicativo();
               else salvar(m, false);
             });
           },
-          function () { salvar({ id: "", nome: "" }, true); });
+          sairSemAplicativo);
       }
     };
   }
@@ -5420,7 +5529,8 @@ window.CATALOGO_CONFIG = {
   function renderMotoboys() {
     if (chatMotoboyId) return renderChat();
     var codigo = texto(perfil && perfil.codigoPareamento) || session.codigoPareamento;
-    var totalGeralTaxas = motoboys.reduce(function (soma, m) {
+    var todos = todosMotoboys();
+    var totalGeralTaxas = todos.reduce(function (soma, m) {
       return soma + totalTaxasMotoboy(m.id);
     }, 0);
     $("main").innerHTML = titulo("Motoboys", "Quem recebe as comandas quando o pedido fica pronto.") +
@@ -5430,12 +5540,22 @@ window.CATALOGO_CONFIG = {
       '<div class="codigo">' + esc(codigo || "—") + "</div>" +
       '<p class="muted">O motoboy digita este código ao criar a conta no aplicativo dele. ' +
       "Código privado: não aparece no catálogo.</p></section>" +
-      (motoboys.length ? '<div class="grid">' + motoboys.map(function (m) {
-        var unread = naoLidas(m.id);
+      // Adicionar motoboy sem aplicativo (Maxx, 2026-12-29): só
+      // nome/telefone, mesmo contador de taxas dos vinculados.
+      '<section class="card"><h3>Motoboy sem aplicativo</h3>' +
+      '<p class="muted">Quem entrega sem usar o aplicativo: cadastre o nome ' +
+      "e ele entra na lista e no contador de taxas igual aos outros. " +
+      "Ao enviar a comanda sem aplicativo, você escolhe ele.</p>" +
+      '<button class="btn btn-primario" id="adicionar-motoboy">Adicionar motoboy</button></section>' +
+      (todos.length ? '<div class="grid">' + todos.map(function (m) {
+        var manual = !!m.semAplicativo;
+        var unread = manual ? 0 : naoLidas(m.id);
         return '<article class="card"><strong>' +
           esc(brl(totalTaxasMotoboy(m.id)) + "  •  " + (m.nome || "Motoboy")) + "</strong>" +
-          '<p class="status" style="color:' + (m.online ? "var(--green)" : "var(--muted)") + '">' +
-          (m.online ? "● Online" : "○ Offline") + "</p>" +
+          (manual
+            ? '<p class="status" style="color:var(--muted)">○ Sem aplicativo</p>'
+            : '<p class="status" style="color:' + (m.online ? "var(--green)" : "var(--muted)") + '">' +
+              (m.online ? "● Online" : "○ Offline") + "</p>") +
           (m.telefone ? '<p class="muted">' + esc(m.telefone) + "</p>" : "") +
           (unread ? '<p style="color:var(--yellow);font-weight:800">' + unread + " mensagem(ns) não lida(s)</p>" : "") +
           '<div class="row" style="margin-bottom:.6rem"><button class="btn btn-verde" data-taxa="' + esc(m.id) + '">+ Taxa</button>' +
@@ -5445,18 +5565,21 @@ window.CATALOGO_CONFIG = {
               (texto(t.descricao) ? " — " + esc(t.descricao) : "") +
               ' <button class="btn btn-pequeno" data-excluir-taxa="' + esc(t.id) + '">Excluir</button></p>';
           }).join("") +
-          '<button class="btn btn-primario btn-bloco" data-chat="' + esc(m.id) + '">Conversar' +
-          (unread ? " (" + unread + ")" : "") + "</button>" +
-          '<div class="row" style="margin-top:.6rem"><button class="btn" data-desvincular="' + esc(m.id) + '">Desvincular</button>' +
-          '<button class="btn btn-vermelho" data-excluir-moto="' + esc(m.id) + '">Excluir</button></div></article>';
+          (manual
+            ? '<button class="btn btn-vermelho btn-bloco" data-excluir-manual="' + esc(m.id) + '">Excluir</button>'
+            : '<button class="btn btn-primario btn-bloco" data-chat="' + esc(m.id) + '">Conversar' +
+              (unread ? " (" + unread + ")" : "") + "</button>" +
+              '<div class="row" style="margin-top:.6rem"><button class="btn" data-desvincular="' + esc(m.id) + '">Desvincular</button>' +
+              '<button class="btn btn-vermelho" data-excluir-moto="' + esc(m.id) + '">Excluir</button></div>') +
+          "</article>";
       }).join("") + "</div>"
-      : '<div class="card"><p class="muted">Nenhum motoboy conectado ainda. Passe o código acima para ele se cadastrar no aplicativo dele.</p></div>');
+      : '<div class="card"><p class="muted">Nenhum motoboy ainda. Passe o código acima para ele se cadastrar no aplicativo dele, ou toque em "Adicionar motoboy" para cadastrar quem entrega sem aplicativo.</p></div>');
     document.querySelectorAll("[data-chat]").forEach(function (b) {
       b.onclick = function () { chatMotoboyId = b.getAttribute("data-chat"); render(); };
     });
     document.querySelectorAll("[data-taxa]").forEach(function (b) {
       b.onclick = function () {
-        var m = motoboys.find(function (x) { return x.id === b.getAttribute("data-taxa"); });
+        var m = todosMotoboys().find(function (x) { return x.id === b.getAttribute("data-taxa"); });
         if (!m) return;
         modal("Taxa avulsa — " + (m.nome || "Motoboy"),
           campo("Valor da taxa (R$)", '<input id="taxa-valor" inputmode="decimal" placeholder="Ex.: 7,00">') +
@@ -5478,7 +5601,7 @@ window.CATALOGO_CONFIG = {
     });
     document.querySelectorAll("[data-fechar-taxas]").forEach(function (b) {
       b.onclick = function () {
-        var m = motoboys.find(function (x) { return x.id === b.getAttribute("data-fechar-taxas"); });
+        var m = todosMotoboys().find(function (x) { return x.id === b.getAttribute("data-fechar-taxas"); });
         if (!m) return;
         var total = totalTaxasMotoboy(m.id);
         if (!confirm("Fechar contador de " + (m.nome || "motoboy") + "?\n\n" +
@@ -5505,6 +5628,74 @@ window.CATALOGO_CONFIG = {
     document.querySelectorAll("[data-excluir-moto]").forEach(function (b) {
       b.onclick = function () { desvincularOuExcluir(b.getAttribute("data-excluir-moto"), true); };
     });
+    document.querySelectorAll("[data-excluir-manual]").forEach(function (b) {
+      b.onclick = function () { excluirMotoboyManual(b.getAttribute("data-excluir-manual")); };
+    });
+    var btnAdicionar = $("adicionar-motoboy");
+    if (btnAdicionar) btnAdicionar.onclick = adicionarMotoboyManual;
+  }
+  function adicionarMotoboyManual() {
+    modal("Adicionar motoboy (sem aplicativo)",
+      campo("Nome do motoboy", '<input id="manual-nome" placeholder="Ex.: Carlos">') +
+      campo("Telefone/WhatsApp (opcional)", '<input id="manual-telefone" placeholder="Ex.: (11) 99999-0000">') +
+      '<p class="muted small">Ele não usa o aplicativo: ao enviar a comanda ' +
+      "sem aplicativo, você escolhe ele, e a taxa entra no contador dele " +
+      "igual aos outros.</p>" +
+      '<div class="row"><button class="btn" id="manual-voltar">Voltar</button>' +
+      '<button class="btn btn-primario" id="manual-adicionar">Adicionar</button></div>',
+      function (box) {
+        box.querySelector("#manual-voltar").onclick = fecharModal;
+        box.querySelector("#manual-adicionar").onclick = function () {
+          var nome = texto(box.querySelector("#manual-nome").value).slice(0, 80);
+          var telefone = texto(box.querySelector("#manual-telefone").value).slice(0, 30);
+          if (!nome) return alert("Digite o nome do motoboy.");
+          var atuais = motoboysManuais();
+          if (atuais.length >= 100) {
+            return alert("Limite de motoboys sem aplicativo atingido.");
+          }
+          if (atuais.some(function (m) {
+            return m.nome.toLowerCase() === nome.toLowerCase();
+          })) {
+            return alert("Já existe um motoboy sem aplicativo chamado " + nome + ".");
+          }
+          var id = "manual-" + (window.crypto && crypto.randomUUID
+            ? crypto.randomUUID()
+            : Date.now() + "-" + Math.random().toString(36).slice(2, 10));
+          fecharModal();
+          gravarMotoboysManuais(atuais.concat([{
+            id: id, nome: nome, telefone: telefone,
+            createdAtMillis: Date.now()
+          }]), nome + " adicionado (sem aplicativo).");
+        };
+      });
+  }
+  // Excluir o cadastro sem aplicativo: sai da lista e das escolhas;
+  // entrega em andamento volta para Pronto; histórico de taxas fica.
+  function excluirMotoboyManual(id) {
+    var m = motoboysManuais().find(function (x) { return x.id === id; });
+    if (!m) return;
+    var ativas = comandas.filter(function (c) {
+      return c.motoboyId === id &&
+        ["enviado_motoboy", "aguardando", "aceita", "a_caminho"].indexOf(c.status) >= 0;
+    });
+    var msg = "Excluir " + m.nome + " (sem aplicativo) da lista?\n\n" +
+      "Ele some das escolhas ao enviar a comanda. O histórico de taxas " +
+      "dele (avulsas e fechamentos) continua guardado." +
+      (ativas.length ? "\n\nAtenção: " + ativas.length +
+        " entrega(s) em andamento volta(m) para Pronto, sem motoboy." : "");
+    if (!confirm(msg)) return;
+    Promise.all(ativas.map(function (c) {
+      return updateDoc("comandas", c.id, {
+        status: "pronto", motoboyId: null, motoboyNome: "",
+        saiuPorLoja: false, saiuEmMillis: 0, updatedAtMillis: Date.now()
+      });
+    })).then(function () {
+      return gravarMotoboysManuais(
+        motoboysManuais().filter(function (x) { return x.id !== id; }),
+        m.nome + " excluído." + (ativas.length
+          ? " " + ativas.length + " entrega(s) voltou para Pronto." : ""));
+    }).then(function () { return atualizar(false); })
+      .catch(function (e) { alert(erroAmigavel(e)); });
   }
   function desvincularOuExcluir(id, excluir) {
     var m = motoboys.find(function (x) { return x.id === id; });
