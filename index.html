@@ -1353,7 +1353,7 @@ window.CATALOGO_CONFIG = {
                             //  horarioManualAberto, horarioManualAteMillis,
                             //  planoStatus, planoVencimentoMillis, trialFimMillis} (plano: uso interno, nunca exibido)
   var produtos = [];        // {id, nome, descricao, preco, categoria, fotoUrl, ordem, ingredientesIds, extrasIds}
-  var categoriaSelecionada = ""; // categoria escolhida na faixa deslizável ("" = primeira); "__promo" = promoção do dia
+  var categoriaSelecionada = "__inicio"; // faixa deslizável: "__inicio" = todas as categorias, "__promo" = promoção do dia, senão o nome da categoria
   var ingredientes = [];    // {id, nome, precoAdicional, disponivel, ordem} (coleção ingredientes)
   var ingredientesPorId = {}; // id -> ingrediente
   var bairros = [];         // {id, nome, taxa, ordem}
@@ -4520,14 +4520,11 @@ window.CATALOGO_CONFIG = {
       return promocaoAtiva(p) && !produtoEsgotado(p);
     });
 
-    // Seleção válida: promoção (se houver) ou uma categoria existente;
-    // senão cai na primeira categoria.
-    if (categoriaSelecionada === "__promo" && !promocoes.length) categoriaSelecionada = "";
-    if (categoriaSelecionada && categoriaSelecionada !== "__promo" &&
-        ordemCategorias.indexOf(categoriaSelecionada) < 0) categoriaSelecionada = "";
-    if (!categoriaSelecionada && ordemCategorias.length) {
-      categoriaSelecionada = ordemCategorias[0];
-    }
+    // Seleção válida: Início (todas), promoção (se houver) ou uma
+    // categoria existente; senão volta pro Início.
+    if (categoriaSelecionada === "__promo" && !promocoes.length) categoriaSelecionada = "__inicio";
+    if (categoriaSelecionada !== "__inicio" && categoriaSelecionada !== "__promo" &&
+        ordemCategorias.indexOf(categoriaSelecionada) < 0) categoriaSelecionada = "__inicio";
 
     // Preserva a rolagem lateral das fileiras e da faixa ao
     // re-renderizar (ex.: tocar em Adicionar).
@@ -4556,6 +4553,7 @@ window.CATALOGO_CONFIG = {
       nav.appendChild(chip);
       return chip;
     }
+    chipCategoria("Início", "__inicio", "");
     if (promocoes.length) chipCategoria("🔥 Promoção do dia", "__promo", " categoria-chip-promo");
     ordemCategorias.forEach(function (categoria) {
       chipCategoria(categoria, categoria, "");
@@ -4583,6 +4581,11 @@ window.CATALOGO_CONFIG = {
       });
       ordemCategorias.forEach(function (categoria) {
         secaoCategoria(categoria, gruposBusca[categoria] || [], categoria, "");
+      });
+    } else if (categoriaSelecionada === "__inicio") {
+      // Início: todas as categorias, cada uma com sua fileira pro lado.
+      ordemCategorias.forEach(function (categoria) {
+        secaoCategoria(categoria, gruposTodos[categoria] || [], categoria, "");
       });
     } else if (categoriaSelecionada === "__promo") {
       secaoCategoria("🔥 Promoção do dia", promocoes, "__promo", " categoria-titulo-promo");
