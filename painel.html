@@ -5534,19 +5534,25 @@ window.CATALOGO_CONFIG = {
       return soma + totalTaxasMotoboy(m.id);
     }, 0);
     $("main").innerHTML = titulo("Motoboys", "Quem recebe as comandas quando o pedido fica pronto.") +
-      '<section class="card"><p class="muted" style="margin:0">Total de taxas (contadores abertos)</p>' +
-      '<div class="codigo">' + brl(totalGeralTaxas) + "</div></section>" +
-      '<section class="card"><p class="muted" style="margin:0">Código do estabelecimento</p>' +
-      '<div class="codigo">' + esc(codigo || "—") + "</div>" +
-      '<p class="muted">O motoboy digita este código ao criar a conta no aplicativo dele. ' +
-      "Código privado: não aparece no catálogo.</p></section>" +
-      // Adicionar motoboy sem aplicativo (Maxx, 2026-12-29): só
-      // nome/telefone, mesmo contador de taxas dos vinculados.
-      '<section class="card"><h3>Motoboy sem aplicativo</h3>' +
-      '<p class="muted">Quem entrega sem usar o aplicativo: cadastre o nome ' +
-      "e ele entra na lista e no contador de taxas igual aos outros. " +
-      "Ao enviar a comanda sem aplicativo, você escolhe ele.</p>" +
-      '<button class="btn btn-primario" id="adicionar-motoboy">Adicionar motoboy</button></section>' +
+      // Total de taxas e código menores, um do lado do outro
+      // (Maxx, 2026-12-29), igual ao app.
+      '<div class="grid-2" style="margin-bottom:1rem;grid-template-columns:1fr 1fr">' +
+      '<section class="card" style="margin:0"><p class="muted" style="margin:0">Total de taxas</p>' +
+      '<div class="codigo" style="font-size:1.5rem">' + brl(totalGeralTaxas) + "</div>" +
+      '<p class="muted small" style="margin:0">Contadores abertos</p></section>' +
+      '<section class="card" style="margin:0"><p class="muted" style="margin:0">Código da loja</p>' +
+      '<div class="codigo" style="font-size:1.5rem">' + esc(codigo || "—") + "</div>" +
+      '<p class="muted small" style="margin:0">Motoboy digita ao criar a conta</p></section></div>' +
+      // Referências + motoboy sem aplicativo compactos, um do lado
+      // do outro (Maxx, 2026-12-29), igual ao app.
+      '<div class="grid-2" style="margin-bottom:1rem;grid-template-columns:1fr 1fr">' +
+      '<section class="card" style="margin:0"><h3>Referências de rua</h3>' +
+      '<p class="muted small">' + (referencias.length
+        ? referencias.length + " cadastrada(s)" : "Nenhuma cadastrada") + "</p>" +
+      '<button class="btn btn-primario" id="abrir-referencias">Referências de rua</button></section>' +
+      '<section class="card" style="margin:0"><h3>Motoboy sem aplicativo</h3>' +
+      '<p class="muted small">Só o nome, com contador de taxas</p>' +
+      '<button class="btn btn-primario" id="adicionar-motoboy">Adicionar motoboy</button></section></div>' +
       (todos.length ? '<div class="grid">' + todos.map(function (m) {
         var manual = !!m.semAplicativo;
         var unread = manual ? 0 : naoLidas(m.id);
@@ -5581,17 +5587,43 @@ window.CATALOGO_CONFIG = {
       b.onclick = function () {
         var m = todosMotoboys().find(function (x) { return x.id === b.getAttribute("data-taxa"); });
         if (!m) return;
+        // Seletor de bairro abaixo da descrição (Maxx, 2026-12-29):
+        // escolher preenche o valor com a taxa do bairro; o valor
+        // continua editável e sem bairro fica como antes. Sem bairro
+        // cadastrado, o seletor não aparece.
+        var bairrosAtivos = bairros.filter(function (b) { return b.ativo !== false; });
         modal("Taxa avulsa — " + (m.nome || "Motoboy"),
           campo("Valor da taxa (R$)", '<input id="taxa-valor" inputmode="decimal" placeholder="Ex.: 7,00">') +
           campo("Descrição (opcional)", '<input id="taxa-descricao" placeholder="Ex.: corrida extra">') +
+          (bairrosAtivos.length
+            ? campo("Bairro (preenche a taxa)",
+                '<select id="taxa-bairro"><option value="">Nenhum — digitar o valor</option>' +
+                bairrosAtivos.map(function (b) {
+                  return '<option value="' + esc(b.id) + '">' + esc(b.nome) +
+                    " — " + brl(num(b.taxa)) + "</option>";
+                }).join("") + "</select>")
+            : "") +
           '<div class="row"><button class="btn" id="taxa-voltar">Voltar</button>' +
           '<button class="btn btn-primario" id="taxa-adicionar">Adicionar</button></div>',
           function (box) {
+            var bairroSel = box.querySelector("#taxa-bairro");
+            if (bairroSel) {
+              bairroSel.onchange = function () {
+                var b = bairrosAtivos.find(function (x) {
+                  return x.id === bairroSel.value;
+                });
+                if (b) box.querySelector("#taxa-valor").value = moneyInput(b.taxa);
+              };
+            }
             box.querySelector("#taxa-voltar").onclick = fecharModal;
             box.querySelector("#taxa-adicionar").onclick = function () {
               var valor = parseMoney(box.querySelector("#taxa-valor").value);
               if (valor <= 0) return alert("Digite o valor da taxa.");
               var descricao = texto(box.querySelector("#taxa-descricao").value);
+              var b = bairroSel ? bairrosAtivos.find(function (x) {
+                return x.id === bairroSel.value;
+              }) : null;
+              if (!descricao && b) descricao = "Taxa " + texto(b.nome);
               fecharModal();
               gravarTaxaMotoboy(m, "avulsa", valor, descricao,
                 "Taxa de " + brl(valor) + " adicionada para " + (m.nome || "motoboy") + ".");
@@ -5633,6 +5665,10 @@ window.CATALOGO_CONFIG = {
     });
     var btnAdicionar = $("adicionar-motoboy");
     if (btnAdicionar) btnAdicionar.onclick = adicionarMotoboyManual;
+    var btnReferencias = $("abrir-referencias");
+    if (btnReferencias) btnReferencias.onclick = function () {
+      view = "referencias"; detalheId = null; chatMotoboyId = null; render();
+    };
   }
   function adicionarMotoboyManual() {
     modal("Adicionar motoboy (sem aplicativo)",
