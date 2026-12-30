@@ -4719,6 +4719,21 @@ window.CATALOGO_CONFIG = {
       };
     });
   }
+  function categoriasDoProduto() {
+    var vistas = {}, lista = [];
+    (produtos || []).forEach(function (prod) {
+      var cat = texto(prod && prod.categoria);
+      if (cat && !vistas[cat.toLowerCase()]) {
+        vistas[cat.toLowerCase()] = true; lista.push(cat);
+      }
+    });
+    categoriasSugeridas(tipoLojaDe(), segmentoDe()).forEach(function (cat) {
+      if (!vistas[cat.toLowerCase()]) {
+        vistas[cat.toLowerCase()] = true; lista.push(cat);
+      }
+    });
+    return lista;
+  }
   function renderProdutoForm(p) {
     formAberto = true;
     var foto = { valor: p ? texto(p.fotoUrl) : "" };
@@ -4727,11 +4742,12 @@ window.CATALOGO_CONFIG = {
       campo("Nome do produto *", '<input id="p-nome" required value="' + esc(p && p.nome || "") + '">') +
       campo("Descrição", '<textarea id="p-descricao">' + esc(p && p.descricao || "") + "</textarea>") +
       '<div class="grid-2"><div>' + campo("Preço (R$) *", '<input id="p-preco" inputmode="decimal" value="' + esc(moneyInput(p && p.preco)) + '">') +
-      '</div><div>' + campo("Categoria", '<input id="p-categoria" value="' + esc(p && p.categoria || "") + '">') + "</div></div>" +
-      // Sugestões de categoria conforme o segmento do questionário
-      // (chips clicáveis que preenchem o campo; pode digitar outra).
-      (categoriasSugeridas(tipoLojaDe(), segmentoDe()).length
-        ? '<div class="chips">' + categoriasSugeridas(tipoLojaDe(), segmentoDe())
+      '</div><div>' + campo("Categoria (escolha abaixo ou digite uma nova)", '<input id="p-categoria" placeholder="Ex.: Lanches" value="' + esc(p && p.categoria || "") + '">') + "</div></div>" +
+      // Categorias já cadastradas na loja primeiro, depois as
+      // sugestões do segmento (chips que preenchem o campo; pode
+      // digitar uma nova para adicionar categoria).
+      (categoriasDoProduto().length
+        ? '<div class="chips">' + categoriasDoProduto()
             .map(function (cat) {
               return '<button type="button" class="chip" data-categoria="' +
                 esc(cat) + '">' + esc(cat) + "</button>";

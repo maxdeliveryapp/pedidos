@@ -162,6 +162,12 @@ body {
   text-decoration: none;
 }
 .categoria-chip:hover, .categoria-chip:focus-visible { border-color: var(--accent); color: var(--accent); }
+.categoria-chip-ativa {
+  background: var(--accent); border-color: var(--accent); color: #fff;
+}
+.categoria-chip-ativa:hover, .categoria-chip-ativa:focus-visible { color: #fff; }
+.categorias-nav { scroll-snap-type: x proximity; -webkit-overflow-scrolling: touch; }
+.categoria-chip { scroll-snap-align: start; font-family: inherit; }
 
 .categoria-titulo {
   margin: 1.4rem 0 .7rem;
@@ -432,37 +438,53 @@ body[data-tema="colorido"] {
 body[data-tema="colorido"] .categoria-chip { border-color: transparent; box-shadow: var(--shadow); }
 body[data-tema="colorido"] .categoria-titulo { color: var(--accent-dark); }
 
-/* Estilo grade: dois cartões por linha, foto grande no topo do cartão. */
-body[data-estilo="grade"] .categoria-produtos {
-  display: grid; grid-template-columns: 1fr 1fr; gap: .75rem;
+/* Produtos arrastando pro lado (v1.50): fileira horizontal com
+   rolagem lateral e encaixe, em qualquer estilo da loja. Cartão
+   cerca de 15% menor que o da grade antiga (foto, textos e botão
+   acompanham), sem cortar nome/preço. */
+.categoria-produtos {
+  display: flex; gap: .65rem;
+  overflow-x: auto; padding: .15rem .1rem .8rem;
+  scroll-snap-type: x mandatory; -webkit-overflow-scrolling: touch;
+  scrollbar-width: none;
 }
-body[data-estilo="grade"] .produto {
-  flex-direction: column; gap: .6rem; padding: .7rem; margin-bottom: 0;
+.categoria-produtos::-webkit-scrollbar { display: none; }
+.categoria-produtos .produto {
+  flex: 0 0 min(41%, 250px);
+  scroll-snap-align: start;
+  flex-direction: column; gap: .5rem;
+  padding: .6rem; margin-bottom: 0;
 }
-body[data-estilo="grade"] .produto-foto {
-  width: 100%; height: auto; aspect-ratio: 4 / 3;
+.categoria-produtos .produto-foto {
+  width: 100%; height: auto; aspect-ratio: 4 / 3; font-size: 1.7rem;
 }
-body[data-estilo="grade"] .produto-rodape {
-  flex-direction: column; align-items: stretch; gap: .45rem;
+.categoria-produtos .produto-nome { font-size: .9rem; }
+.categoria-produtos .produto-descricao { font-size: .78rem; -webkit-line-clamp: 2; }
+.categoria-produtos .produto-personalizavel,
+.categoria-produtos .produto-garantia { font-size: .74rem; }
+.categoria-produtos .promocao-contagem { font-size: .76rem; }
+.categoria-produtos .selo-promocao { font-size: .68rem; padding: .28rem .55rem; }
+.categoria-produtos .produto-estoque { font-size: .76rem; }
+.categoria-produtos .produto-rodape {
+  flex-direction: column; align-items: stretch; gap: .4rem; padding-top: .45rem;
 }
-body[data-estilo="grade"] .qtd-controle,
-body[data-estilo="grade"] .btn-adicionar { justify-content: center; width: 100%; }
+.categoria-produtos .produto-preco { font-size: .92rem; }
+.categoria-produtos .produto-preco-promo { font-size: 1rem; }
+.categoria-produtos .produto-preco-antigo { font-size: .8rem; }
+.categoria-produtos .qtd-controle,
+.categoria-produtos .btn-adicionar { justify-content: center; width: 100%; }
+.categoria-produtos .btn-adicionar {
+  font-size: .84rem; padding: .5rem .8rem; min-height: 40px;
+}
+.categoria-produtos .qtd-controle button { width: 34px; height: 36px; font-size: 1.1rem; }
 @media (min-width: 640px) {
-  body[data-estilo="grade"] .categoria-produtos { grid-template-columns: repeat(3, 1fr); }
-  body[data-estilo="grade"] .produto-foto { width: 100%; height: auto; }
+  .categoria-produtos .produto { flex-basis: min(30%, 250px); }
 }
 
-/* Estilo compacto: linhas menores, foto pequena, descrição curta. */
-body[data-estilo="compacto"] .produto { padding: .55rem .7rem; gap: .7rem; margin-bottom: .5rem; }
-body[data-estilo="compacto"] .produto-foto { width: 56px; height: 56px; border-radius: 10px; font-size: 1.3rem; }
-body[data-estilo="compacto"] .produto-nome { font-size: .96rem; }
-body[data-estilo="compacto"] .produto-descricao {
-  font-size: .84rem; -webkit-line-clamp: 1;
-}
+/* Estilo compacto: cartões um pouco mais estreitos na fileira. */
+body[data-estilo="compacto"] .categoria-produtos .produto { flex-basis: min(36%, 220px); padding: .5rem; }
+body[data-estilo="compacto"] .produto-descricao { -webkit-line-clamp: 1; }
 body[data-estilo="compacto"] .categoria-titulo { margin: 1rem 0 .5rem; font-size: 1.05rem; }
-@media (min-width: 640px) {
-  body[data-estilo="compacto"] .produto-foto { width: 64px; height: 64px; }
-}
 
 /* Retirada no local: código do balcão bem grande na confirmação. */
 .retirada-codigo { font-size: 3.2rem; letter-spacing: .35rem; }
@@ -1331,6 +1353,7 @@ window.CATALOGO_CONFIG = {
                             //  horarioManualAberto, horarioManualAteMillis,
                             //  planoStatus, planoVencimentoMillis, trialFimMillis} (plano: uso interno, nunca exibido)
   var produtos = [];        // {id, nome, descricao, preco, categoria, fotoUrl, ordem, ingredientesIds, extrasIds}
+  var categoriaSelecionada = ""; // categoria escolhida na faixa deslizável ("" = primeira); "__promo" = promoção do dia
   var ingredientes = [];    // {id, nome, precoAdicional, disponivel, ordem} (coleção ingredientes)
   var ingredientesPorId = {}; // id -> ingrediente
   var bairros = [];         // {id, nome, taxa, ordem}
@@ -4473,61 +4496,102 @@ window.CATALOGO_CONFIG = {
 
   function renderizarProdutos() {
     var busca = $("busca").value;
+    var buscando = busca.trim().length > 0;
     var visiveis = produtos.filter(function (p) {
       return produtoCombinaBusca(p, busca);
     });
 
-    // Agrupa por categoria (ordem da categoria = menor "ordem" dos itens dela).
-    var grupos = {};
+    // Categorias de TODOS os produtos (a faixa não some na busca);
+    // ordem da categoria = menor "ordem" dos itens dela.
+    var gruposTodos = {};
     var ordemCategorias = [];
-    visiveis.forEach(function (p) {
-      if (!grupos[p.categoria]) { grupos[p.categoria] = []; ordemCategorias.push(p.categoria); }
-      grupos[p.categoria].push(p);
+    produtos.forEach(function (p) {
+      if (!gruposTodos[p.categoria]) { gruposTodos[p.categoria] = []; ordemCategorias.push(p.categoria); }
+      gruposTodos[p.categoria].push(p);
     });
     ordemCategorias.sort(function (a, b) {
-      var minA = Math.min.apply(null, grupos[a].map(function (p) { return p.ordem; }));
-      var minB = Math.min.apply(null, grupos[b].map(function (p) { return p.ordem; }));
+      var minA = Math.min.apply(null, gruposTodos[a].map(function (p) { return p.ordem; }));
+      var minB = Math.min.apply(null, gruposTodos[b].map(function (p) { return p.ordem; }));
       if (minA !== minB) return minA - minB;
       return a.localeCompare(b, "pt-BR");
     });
 
-    var promocoes = visiveis.filter(function (p) {
+    var promocoes = produtos.filter(function (p) {
       return promocaoAtiva(p) && !produtoEsgotado(p);
     });
 
+    // Seleção válida: promoção (se houver) ou uma categoria existente;
+    // senão cai na primeira categoria.
+    if (categoriaSelecionada === "__promo" && !promocoes.length) categoriaSelecionada = "";
+    if (categoriaSelecionada && categoriaSelecionada !== "__promo" &&
+        ordemCategorias.indexOf(categoriaSelecionada) < 0) categoriaSelecionada = "";
+    if (!categoriaSelecionada && ordemCategorias.length) {
+      categoriaSelecionada = ordemCategorias[0];
+    }
+
+    // Preserva a rolagem lateral das fileiras e da faixa ao
+    // re-renderizar (ex.: tocar em Adicionar).
+    var rolagemFileiras = {};
+    document.querySelectorAll(".categoria-produtos[data-categoria]").forEach(function (n) {
+      rolagemFileiras[n.getAttribute("data-categoria")] = n.scrollLeft;
+    });
+    var navAnterior = $("categorias-nav");
+    var rolagemNav = navAnterior ? navAnterior.scrollLeft : 0;
+
+    // Faixa de categorias arrastando pro lado: tocar seleciona e
+    // mostra só os produtos daquela categoria.
     var nav = $("categorias-nav");
     nav.innerHTML = "";
-    if (promocoes.length) {
-      var chipPromo = el("a", "categoria-chip categoria-chip-promo", "🔥 Promoção do dia");
-      chipPromo.href = "#categoria-promocao";
-      nav.appendChild(chipPromo);
-    }
-    ordemCategorias.forEach(function (categoria, i) {
-      var chip = el("a", "categoria-chip", categoria);
-      chip.href = "#categoria-" + i;
+    function chipCategoria(rotulo, valor, classeExtra) {
+      var chip = el("button", "categoria-chip" + (classeExtra || "") +
+        (!buscando && categoriaSelecionada === valor ? " categoria-chip-ativa" : ""), rotulo);
+      chip.type = "button";
+      chip.setAttribute("aria-pressed",
+        !buscando && categoriaSelecionada === valor ? "true" : "false");
+      chip.addEventListener("click", function () {
+        categoriaSelecionada = valor;
+        $("busca").value = "";
+        renderizarProdutos();
+      });
       nav.appendChild(chip);
+      return chip;
+    }
+    if (promocoes.length) chipCategoria("🔥 Promoção do dia", "__promo", " categoria-chip-promo");
+    ordemCategorias.forEach(function (categoria) {
+      chipCategoria(categoria, categoria, "");
     });
+    nav.scrollLeft = rolagemNav;
 
     var container = $("produtos");
     container.innerHTML = "";
-    if (promocoes.length) {
-      var tituloPromo = el("h2", "categoria-titulo categoria-titulo-promo", "🔥 Promoção do dia");
-      tituloPromo.id = "categoria-promocao";
-      container.appendChild(tituloPromo);
-      var listaPromo = el("div", "categoria-produtos");
-      promocoes.forEach(function (p) { listaPromo.appendChild(cartaoProduto(p)); });
-      container.appendChild(listaPromo);
-    }
-    ordemCategorias.forEach(function (categoria, i) {
-      var titulo = el("h2", "categoria-titulo", categoria);
-      titulo.id = "categoria-" + i;
-      container.appendChild(titulo);
+    function secaoCategoria(tituloTexto, itens, chave, classeTitulo) {
+      if (!itens.length) return;
+      container.appendChild(el("h2", "categoria-titulo" + (classeTitulo || ""), tituloTexto));
       var lista = el("div", "categoria-produtos");
-      grupos[categoria].forEach(function (p) { lista.appendChild(cartaoProduto(p)); });
+      lista.setAttribute("data-categoria", chave);
+      itens.forEach(function (p) { lista.appendChild(cartaoProduto(p)); });
       container.appendChild(lista);
-    });
+      if (rolagemFileiras[chave]) lista.scrollLeft = rolagemFileiras[chave];
+    }
 
-    $("sem-resultados").hidden = visiveis.length > 0;
+    if (buscando) {
+      // Busca acha em qualquer categoria, sem ficar presa na selecionada.
+      var gruposBusca = {};
+      visiveis.forEach(function (p) {
+        if (!gruposBusca[p.categoria]) gruposBusca[p.categoria] = [];
+        gruposBusca[p.categoria].push(p);
+      });
+      ordemCategorias.forEach(function (categoria) {
+        secaoCategoria(categoria, gruposBusca[categoria] || [], categoria, "");
+      });
+    } else if (categoriaSelecionada === "__promo") {
+      secaoCategoria("🔥 Promoção do dia", promocoes, "__promo", " categoria-titulo-promo");
+    } else if (categoriaSelecionada) {
+      secaoCategoria(categoriaSelecionada, gruposTodos[categoriaSelecionada] || [],
+        categoriaSelecionada, "");
+    }
+
+    $("sem-resultados").hidden = buscando ? visiveis.length > 0 : produtos.length > 0;
     if (produtos.length === 0) {
       $("sem-resultados").hidden = false;
       $("sem-resultados").textContent = "O cardápio ainda não tem itens disponíveis.";
